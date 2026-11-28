@@ -39,7 +39,7 @@ def workflow_setup(list_input_files, parameters):
     time_stamp = [str(x) for x in time.localtime()[1:6]]
     parameters['time_stamp'] = ':'.join(time_stamp)
     create_export_folders(parameters, ''.join(time_stamp))
-    
+
     results = batch_EIC_from_samples_(sample_registry, parameters)
     for sid, sam in sample_registry.items():
         sam.update(results[sid])        # sam['sample_data'] is used only in memory mode
@@ -254,6 +254,7 @@ def workflow_setup_MSMS(list_input_files, parameters):
         })
     if not [v for v in sample_registry.values() if v['status:eic'] == 'passed']:
         raise Exception("No data was processed, check the input files.")
+    
     return ext_Experiment(sample_registry, parameters)
 
 def single_sample_MS2_(job):

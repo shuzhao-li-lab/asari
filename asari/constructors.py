@@ -19,8 +19,7 @@ from .chromatograms import (INTENSITY_DATA_TYPE,
                             nn_cluster_by_mz_seeds,
                             rt_lowess_calibration_debug,
                             rt_lowess_calibration,
-                            remap_intensity_track,
-                            __hacked_lowess__)
+                            remap_intensity_track)
 from .peaks import (quick_detect_unique_elution_peak,
                     batch_deep_detect_elution_peaks,
                     get_gaussian_peakarea_on_intensity_list)

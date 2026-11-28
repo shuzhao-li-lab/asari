@@ -7,7 +7,7 @@ ms_entropy
 numpy
 scipy
 pandas
-statsmodels
+statsmodels>=0.14.0
 pyyaml
 requests
 tqdm

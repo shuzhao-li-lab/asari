@@ -20,8 +20,6 @@ from .mass_functions import (check_close_mzs,
                              nn_cluster_by_mz_seeds)
 
 INTENSITY_DATA_TYPE = np.float32
-# int32 uses less memory - for large data one can check if int32 is safe,
-# i.e. under 2E9, or transform data
 
 # -----------------------------------------------------------------------------
 # mass Tracks
@@ -119,6 +117,7 @@ def extract_massTracks_(infile,
             ms2 = parse_ms2_spectrum(spec, min_intensity)
             if ms2:
                 ms2_spectra.append(ms2)
+
     #print("extracted %d valide data points." %len(alldata))
     mzTree = {}
     for x in alldata:
@@ -404,10 +403,9 @@ def rt_lowess_calibration(good_landmark_peaks,
 
     Note
     ----
-        LOWESS method available in statsmodels.nonparametric.smoothers_lowess, v 0.12, 0.13+
+        LOWESS method in statsmodels.nonparametric.smoothers_lowess (statsmodels >= 0.14),
+        evaluated at each sample scan number via xvals.
         https://www.statsmodels.org/stable/generated/statsmodels.nonparametric.smoothers_lowess.lowess.html
-        But xvals have to be forced as float array until the fix is in new release.
-        See __hacked_lowess__.
     """
     # force left and right ends, to prevent runaway curve functions
     reference_rt_bound = max(reference_rt_numbers)
@@ -423,12 +421,7 @@ def rt_lowess_calibration(good_landmark_peaks,
     FRAC = 0.6 - 0.004*(len(rt_cal)-50)
     FRAC = max(0.2, min(FRAC, 0.6))    # bound frac in (0.2, 0.6)
 
-    # This requires statsmodels > v 0.12.
-    # float conversion on xvals is to bypass a bug in statsmodels, which was fixed today 2022-01-27
-    #lowess_predicted = lowess(yy, xx, frac= .2, it=1, xvals=np.array(sample_rt_numbers, dtype=float))
-    #
-    # downgrade now for compatibility to older statsmodels
-    lowess_predicted = __hacked_lowess__(yy, xx, frac=FRAC, it=num_iterations, xvals=sample_rt_numbers)
+    lowess_predicted = lowess(yy, xx, frac=FRAC, it=num_iterations, xvals=sample_rt_numbers)   # statsmodels >= 0.14
 
     interf = interpolate.interp1d(lowess_predicted, sample_rt_numbers, fill_value="extrapolate")
     ref_interpolated = interf( reference_rt_numbers )
@@ -501,10 +494,9 @@ def rt_lowess_calibration_debug(good_landmark_peaks,
 
     Note
     ----
-        LOWESS method available in statsmodels.nonparametric.smoothers_lowess, v 0.12, 0.13+
+        LOWESS method in statsmodels.nonparametric.smoothers_lowess (statsmodels >= 0.14),
+        evaluated at each sample scan number via xvals.
         https://www.statsmodels.org/stable/generated/statsmodels.nonparametric.smoothers_lowess.lowess.html
-        But xvals have to be forced as float array until the fix is in new release.
-        See __hacked_lowess__.
     """
     import matplotlib.pyplot as plt
     import os
@@ -523,12 +515,8 @@ def rt_lowess_calibration_debug(good_landmark_peaks,
     FRAC = 0.6 - 0.004*(len(rt_cal)-50)
     FRAC = max(0.2, min(FRAC, 0.6))    # bound frac in (0.2, 0.6)
 
-    # This requires statsmodels > v 0.12.
-    # float conversion on xvals is to bypass a bug in statsmodels, which was fixed today 2022-01-27
-    #lowess_predicted = lowess(yy, xx, frac= .2, it=1, xvals=np.array(sample_rt_numbers, dtype=float))
-    #
-    # downgrade now for compatibility to older statsmodels
-    lowess_predicted = __hacked_lowess__(yy, xx, frac=FRAC, it=num_iterations, xvals=sample_rt_numbers)
+    lowess_predicted = lowess(yy, xx, frac=FRAC, it=num_iterations, xvals=sample_rt_numbers)   # statsmodels >= 0.14
+
     interf = interpolate.interp1d(lowess_predicted, sample_rt_numbers, fill_value="extrapolate")
     ref_interpolated = interf( reference_rt_numbers )
     lowess_predicted = [int(round(ii)) for ii in lowess_predicted]
@@ -553,18 +541,6 @@ def rt_lowess_calibration_debug(good_landmark_peaks,
     # Save the figure as a PNG file
     plt.savefig(os.path.join(outdir, sample_name + '_rtime_alignment_result.png'))
     return rt_cal_dict, reverse_rt_cal_dict
-
-
-def __hacked_lowess__(yy, xx, frac, it, xvals):
-    """
-    This was workaround of a problem with Statsmodel 0.13, which was dealt by casting xvals as floats.
-    Not checking possible range error.
-    The bug was reported and fixed in newer Statsmodel, thus this can be phased out in future.
-    """
-    lxy = lowess(yy, xx, frac, it)
-    newx, newy = list(zip(*lxy))
-    interf = interpolate.interp1d(newx, newy)
-    return interf(xvals)
 
 
 def savitzky_golay_spline(good_landmark_peaks, selected_reference_landmark_peaks, sample_rt_numbers, reference_rt_numbers):
