@@ -4,7 +4,10 @@ Use integers for RT scan numbers and intensities.
 Flexible binning based on ppm accuracy.
 Use mz tol (default 5 pmm) in XIC construction.
 XICs without neighbors within x ppm are considered specific (i.e. high selectivity).
-Low selectivity regions will be still inspected to determine the true number of XICs.
+Low selectivity regions will be still inspected to determine the true number of XICs. 
+
+the old helper functions (get_thousandth_bins, bin_to_mass_tracks, extract_single_track_fullrt_length 
+and the two build_chromatogram_* functions) are no longer used. 
 """
 
 from operator import itemgetter

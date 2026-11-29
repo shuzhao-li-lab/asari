@@ -322,7 +322,7 @@ def single_sample_EICs_(job):
     status:mzml_parsing, status:eic ('passed' or 'failed'), data_location (pickle file in ondisk mode),
     max_scan_number, list_scan_numbers, list_retention_time (scans start from 0),
     track_mzs, number_anchor_mz_pairs, anchor_mz_pairs (13C/12C m/z pairs, used for m/z alignment
-    and reference selection), acquisition_time, sample_data (the mass tracks in memory mode, else {}).
+    and reference selection), acquisition_time, sample_data (in memory mode, with sparse mass tracks; else {}).
     A failed sample has only the two status fields.
     """
     sample_id, infile, outfile, parameters = job
@@ -373,12 +373,13 @@ def single_sample_EICs_(job):
             'acquisition_time': xdict['acquisition_time']
         })
 
+        # mass tracks are kept sparse, on disk (ondisk mode) or in sample_registry (memory mode),
+        # and decoded to dense arrays by SimpleSample.get_masstracks_and_anchors
+        new['list_mass_tracks'] = encode_mass_tracks(new['list_mass_tracks'])
         data_filepath = outfile
         if parameters['database_mode'] == 'ondisk':
-            # sparse mass tracks on disk, decoded by SimpleSample.load_intermediate
             with open(outfile, 'wb') as f:
-                pickle.dump(dict(new, list_mass_tracks=encode_mass_tracks(new['list_mass_tracks'])),
-                            f, pickle.HIGHEST_PROTOCOL)
+                pickle.dump(new, f, pickle.HIGHEST_PROTOCOL)
 
         return sample_id, {
             'status:mzml_parsing': 'passed',

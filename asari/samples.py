@@ -102,10 +102,11 @@ class SimpleSample:
         self.rt_numbers = registry['list_scan_numbers']
         self.list_retention_time = registry['list_retention_time']
 
-        if self.database_mode == 'memory':
-            self.list_mass_tracks = registry['sample_data']['list_mass_tracks']
-        else:
-            self.list_mass_tracks = []
+        # dense mass tracks kept on the instance, e.g. for the reference sample; else decoded on access
+        self.list_mass_tracks = []
+        # memory mode: mass tracks are kept sparse (encode_mass_tracks) in the sample registry
+        self._stored_mass_tracks = registry['sample_data']['list_mass_tracks'] \
+            if self.database_mode == 'memory' else None
 
         self._mz_landmarks_ = flatten_tuplelist(self.anchor_mz_pairs)
         self.rt_landmarks = []  # to populate at CMAP.calibrate_sample_RT
@@ -139,17 +140,18 @@ class SimpleSample:
 
         Note
         ----
-        Mass tracks are the bulk of data per sample, stored dependent on database_mode.
+        Mass tracks are the bulk of data per sample, kept sparse in memory or on disk depending on
+        database_mode, and decoded to dense arrays here on each access.
         list_mass_tracks is accessed twice in this version of asari:
         1) RT calibration and building composite map
         2) extraction of peak areas for features
         """
-        if self.list_mass_tracks:     # important, this is used to check if in memory
+        if self.list_mass_tracks:     # dense tracks already on this instance, e.g. reference sample
             return self.list_mass_tracks
+        elif self._stored_mass_tracks is not None:
+            return decode_mass_tracks(self._stored_mass_tracks)
         else:
-            sample_data = self._get_sample_data()
-            list_mass_tracks = sample_data['list_mass_tracks']
-            return list_mass_tracks
+            return self._get_sample_data()['list_mass_tracks']
 
 
     def get_rt_calibration_records(self):

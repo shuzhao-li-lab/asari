@@ -1,4 +1,4 @@
-v2.0.0 -> v2.0.1
+v2.0.0 -> v2.1.0
     GC retention index (RI) by linear interpolation between alkanes (van den Dool and Kratz), replacing lowess fit;
         alkanes measured per batch are averaged by median. Outside the standards, RI is extrapolated
         by the end slopes up to 100 units, then held at that bound, with a warning on feature counts. RI values change (up to ~40 units on SRM1958 LookAhead);
@@ -17,8 +17,8 @@ v2.0.0 -> v2.0.1
         __hacked_lowess__; RT calibration and feature tables change slightly.
     Mass track extraction (extract_massTracks_) vectorized with NumPy arrays: 2.5-3.5x faster on LC and GC
         files, lower peak memory, identical mass tracks.
-    On-disk cache of mass tracks (pickle dir in ondisk mode) stores sparse tracks, about 5x smaller;
-        decoded to dense on load. Earlier dense caches still load.
+    Mass tracks are stored sparse, about 5x smaller, in the on-disk cache (ondisk mode) and in memory
+        (memory mode); decoded to dense on access. Earlier dense caches still load.
     process raises an error if no input file is processed; batch mass track extraction returns
         sample_registry fields by name.
 
