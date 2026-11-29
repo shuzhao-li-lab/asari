@@ -20,6 +20,7 @@ from .mass_functions import all_mass_paired_mapping
 from .experiment import ext_Experiment
 from .chromatograms import extract_massTracks_, extract_ms2_spectra_
 from .utils import bulk_process
+from .samples import encode_mass_tracks
 
 
 # -----------------------------------------------------------------------------
@@ -372,12 +373,12 @@ def single_sample_EICs_(job):
             'acquisition_time': xdict['acquisition_time']
         })
 
-        # removed ''compress'' option. "join" solves the problem by splitting job
         data_filepath = outfile
         if parameters['database_mode'] == 'ondisk':
-            data_filepath = outfile
+            # sparse mass tracks on disk, decoded by SimpleSample.load_intermediate
             with open(outfile, 'wb') as f:
-                pickle.dump(new, f, pickle.HIGHEST_PROTOCOL)
+                pickle.dump(dict(new, list_mass_tracks=encode_mass_tracks(new['list_mass_tracks'])),
+                            f, pickle.HIGHEST_PROTOCOL)
 
         return sample_id, {
             'status:mzml_parsing': 'passed',

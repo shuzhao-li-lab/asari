@@ -6,6 +6,52 @@ import json_tricks as json
 
 from .mass_functions import flatten_tuplelist
 
+import numpy as np
+
+SPARSE_FORMAT = 'sparse_v1'
+
+
+def encode_mass_tracks(list_mass_tracks):
+    """
+    Sparse storage of mass tracks for the on-disk cache: only nonzero intensities are kept.
+    All tracks are packed into three arrays (offsets per track, scan index, intensity values),
+    which pickle fast and are about 5x smaller than dense tracks. Other track fields are kept as is.
+    Decoded by decode_mass_tracks.
+    """
+    rt_length = len(list_mass_tracks[0]['intensity']) if list_mass_tracks else 0
+    idx_dtype = np.uint16 if rt_length <= 65536 else np.int32
+    index = [np.flatnonzero(t['intensity']) for t in list_mass_tracks]
+    return {
+        'format': SPARSE_FORMAT,
+        'rt_length': rt_length,
+        'dtype': str(list_mass_tracks[0]['intensity'].dtype) if list_mass_tracks else 'float32',
+        'meta': [{k: v for k, v in t.items() if k != 'intensity'} for t in list_mass_tracks],
+        'offsets': np.cumsum([0] + [len(i) for i in index]).astype(np.int64),
+        'index': np.concatenate(index).astype(idx_dtype) if index else np.zeros(0, idx_dtype),
+        'values': (np.concatenate([t['intensity'][i] for t, i in zip(list_mass_tracks, index)])
+                   if index else np.zeros(0, np.float32)),
+    }
+
+
+def decode_mass_tracks(encoded):
+    """
+    Decode sparse mass tracks from encode_mass_tracks to list_mass_tracks with dense intensity arrays.
+    Intensities are rows of one 2D array (read-only use downstream; remapping makes copies).
+    A list (dense tracks, from earlier versions) is returned unchanged.
+    """
+    if not isinstance(encoded, dict) or encoded.get('format') != SPARSE_FORMAT:
+        return encoded
+    n = len(encoded['meta'])
+    dense = np.zeros((n, encoded['rt_length']), dtype=encoded['dtype'])
+    rows = np.repeat(np.arange(n), np.diff(encoded['offsets']))
+    dense[rows, encoded['index']] = encoded['values']
+    list_mass_tracks = []
+    for ii, meta in enumerate(encoded['meta']):
+        track = dict(meta)
+        track['intensity'] = dense[ii]
+        list_mass_tracks.append(track)
+    return list_mass_tracks
+
 class SimpleSample:
     """
     Lightweight class of an experimental sample to facilitate workflow.
@@ -139,7 +185,7 @@ class SimpleSample:
     @staticmethod
     def load_intermediate(data_location):
         """
-        Retrieve sample data from local pickle file.
+        Retrieve sample data from local pickle file; sparse mass tracks are decoded to dense arrays.
         zip and json formats are experimental, not used now.
         """
         # print("Loading intermediate: ", data_location)
@@ -162,4 +208,5 @@ class SimpleSample:
                 raise ValueError("Unknown file format: ", data_location)
         if sample_data is None:
             raise ValueError("Failed to load sample data from: ", data_location)
+        sample_data['list_mass_tracks'] = decode_mass_tracks(sample_data['list_mass_tracks'])
         return sample_data

@@ -10,6 +10,17 @@ v2.0.0 -> v2.0.1
         decrease M0 > M1 > M2 ...); tracing: 13C up to 12 atoms, no isotope ratio check.
     tools/kovats.py: convert alkane standards with batches in columns (.xlsx/.tsv/.csv) to Kovats index file,
         with batch column detection and carbon number from molecular formula.
+    LC preannotation with khipu 3: a feature from khipu's extended search can be in several empCpds;
+        each feature belongs to one empCpd (core membership first) in annotate --preannotation and
+        join annotation_combine.
+    RT alignment uses statsmodels lowess at all scan numbers (requires statsmodels >= 0.14), replacing
+        __hacked_lowess__; RT calibration and feature tables change slightly.
+    Mass track extraction (extract_massTracks_) vectorized with NumPy arrays: 2.5-3.5x faster on LC and GC
+        files, lower peak memory, identical mass tracks.
+    On-disk cache of mass tracks (pickle dir in ondisk mode) stores sparse tracks, about 5x smaller;
+        decoded to dense on load. Earlier dense caches still load.
+    process raises an error if no input file is processed; batch mass track extraction returns
+        sample_registry fields by name.
 
 v1.19.3 -> v2.0.0
     Subcommands peek, process, deconvolute, annotate, join, viz; annotation separated from processing.

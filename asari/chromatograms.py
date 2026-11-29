@@ -76,7 +76,8 @@ def extract_massTracks_(infile,
     """
     Extract mass tracks from an object of parsed LC-MS data file.
     A mass track is an EIC for full RT range, without separating the mass traces of same m/z.
-    ms2_spectra are stored from here but not used in mass track construction.
+    ms2_spectra are stored from here but not used in mass track construction. 
+    rt_times is only counting MS1 scans, as mass tracks use intensity vectors corresponding to rt_times. 
 
     Parameters
     ----------
@@ -97,9 +98,10 @@ def extract_massTracks_(infile,
     co-indexed rt_numbers, rt_times, and mass tracks respectively. Mass tracks are represented
     as [( mz, np.array(intensities at full rt range) ), ...]
     """
-    alldata = []
     rt_times = []           # in seconds
     ms2_spectra = []
+    tic = []
+    list_mz, list_scan, list_intensity = [], [], []
     ii = 0
     ms_expt = exp = pymzml.run.Reader(infile)
     try:
@@ -109,41 +111,38 @@ def extract_massTracks_(infile,
     for spec in ms_expt:
         if spec.ms_level == 1:                         # MS Level 1
             rt_times.append(spec.scan_time_in_minutes()*60)
-            intensities = spec.i.astype(INTENSITY_DATA_TYPE)       #(int)
+            intensities = spec.i.astype(INTENSITY_DATA_TYPE)
+            tic.append(intensities.sum())
             good_positions = intensities > min_intensity
-            alldata += [(mz, ii, inten) for mz, inten in zip(spec.mz[good_positions], intensities[good_positions])]
+            list_mz.append(spec.mz[good_positions])
+            list_intensity.append(intensities[good_positions])
+            list_scan.append(np.full(good_positions.sum(), ii, dtype=np.int32))
             ii += 1
         elif spec.ms_level == 2:                        # MS Level 2
             ms2 = parse_ms2_spectrum(spec, min_intensity)
             if ms2:
                 ms2_spectra.append(ms2)
 
-    #print("extracted %d valide data points." %len(alldata))
-    mzTree = {}
-    for x in alldata:
-        ii = int(x[0]*1000)
-        if ii in mzTree:
-            mzTree[ii].append(x)
-        else:
-            mzTree[ii] = [x]
-
-    del alldata
     rt_numbers = list(range(len(rt_times)))
     rt_length = len(rt_numbers)
-
-    good_bins = get_thousandth_bins(mzTree, mz_tolerance_ppm, min_timepoints, min_peak_height)
     tracks = []
-    for bin in good_bins:
-        tracks += bin_to_mass_tracks(bin, rt_length, mz_tolerance_ppm)
+    if list_mz:
+        data = (np.concatenate(list_mz),                  # native dtype, as in per-point binning
+                np.concatenate(list_scan),
+                np.concatenate(list_intensity).astype(INTENSITY_DATA_TYPE))
+        del list_mz, list_scan, list_intensity
+        for bin_mz, bin_scan, bin_intensity in get_thousandth_bins_array(
+                *data, mz_tolerance_ppm, min_timepoints, min_peak_height):
+            tracks += bin_to_mass_tracks_array(bin_mz, bin_scan, bin_intensity, rt_length, mz_tolerance_ppm)
 
     # merge tracks if m/z overlap
-    tracks.sort()
-    merged, to_remove = [], []
+    tracks.sort(key=itemgetter(0))
+    merged, to_remove = [], set()
     tracks_to_merge = check_close_mzs([x[0] for x in tracks], mz_tolerance_ppm)
     # this returns [(ii, ii-1), ...]
     for (a,b) in tracks_to_merge:
         merged.append( merge_two_mass_tracks(tracks[a], tracks[b]) )
-        to_remove += [a, b]
+        to_remove.update((a, b))
 
     updated_tracks = [tracks[ii] for ii in range(len(tracks)) if ii not in to_remove] + merged
 
@@ -152,8 +151,115 @@ def extract_massTracks_(infile,
         'rt_times': rt_times,
         'tracks': updated_tracks,
         'ms2_spectra': ms2_spectra,
+        'tic': tic,
         'acquisition_time': timestamp
     }
+
+
+def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timepoints=5, min_peak_height=1000):
+    """
+    Array version of get_thousandth_bins, used by extract_massTracks_.
+    Data points (co-indexed arrays of m/z, scan number, intensity) are indexed by m/z to 0.001 amu;
+    0.001 bins with at least min_timepoints points are merged if adjacent or within ppm tolerance.
+    A merged bin is kept if its max intensity >= min_peak_height and,
+    for small bins, it has min_timepoints scans within a short RT range.
+
+    Yields
+    ------
+    (mz, scan, intensity) arrays of each good bin, which can form a single mass track,
+    or span larger m/z region if the m/z values cannot be resolved into discrete tracks here.
+    """
+    if not len(mz):
+        return
+    keys = (mz * 1000).astype(np.int64)                     # truncation, as int(mz * 1000)
+    order = np.argsort(keys, kind='stable')
+    keys = keys[order]
+    uniq, starts, counts = np.unique(keys, return_index=True, return_counts=True)
+    keep = counts >= min_timepoints
+    ks, starts, counts = uniq[keep], starts[keep], counts[keep]
+    if not len(ks):
+        return
+    # merge adjacent bins if they are next to each other or within ppm tolerance
+    # This may create bins bigger than tolerance, but will be dealt in bin_to_mass_tracks_array
+    tol_ = 0.000001 * mz_tolerance_ppm
+    delta = np.diff(ks)
+    breaks = np.where(~((delta == 1) | (delta < tol_ * ks[1:])))[0] + 1
+    gap_allowed = 2
+    check_max_len = 4 * min_timepoints                       # give longer traces a pass for now
+    min_check_val = gap_allowed + min_timepoints - 1         # step is 4 in five consecutive values without gap
+    for group in np.split(np.arange(len(ks)), breaks):
+        idx = order[np.concatenate([np.arange(starts[g], starts[g] + counts[g]) for g in group])] \
+            if len(group) > 1 else order[starts[group[0]]: starts[group[0]] + counts[group[0]]]
+        bin_intensity = intensity[idx]
+        if bin_intensity.max() < min_peak_height:
+            continue
+        bin_scan = scan[idx]
+        # check the presence of min consecutive RT in small traces, to filter out more noises
+        if len(idx) < check_max_len:
+            rts = np.sort(bin_scan)
+            if (rts[min_timepoints - 1:] - rts[:len(rts) - min_timepoints + 1]).min() > min_check_val:
+                continue
+        yield mz[idx], bin_scan, bin_intensity
+
+
+def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5):
+    """
+    Array version of bin_to_mass_tracks, used by extract_massTracks_.
+    Construct mass tracks from a bin that may exceed proper m/z range (i.e. over mz_tolerance_ppm),
+    by nearest m/z seed clustering (as nn_cluster_by_mz_seeds) if needed.
+
+    Returns
+    -------
+    a list of massTracks as [(mz, np.array(intensities at full rt range)), ...].
+    """
+    order = np.lexsort((intensity, scan, mz))                # as sorting (mz, scan, intensity) tuples
+    mz, scan, intensity = mz[order], scan[order], intensity[order]
+    mz_tolerance = mz[0] * 0.000001 * mz_tolerance_ppm
+    # important: double tol_ range here as mean_mz falls in single tol_
+    if mz[-1] - mz[0] < mz_tolerance * 2:
+        return [_single_track_from_arrays(mz, scan, intensity, rt_length)]
+    seeds = identify_mass_peaks_array(mz, mz_tolerance)
+    if seeds is None:
+        # fallback, divide by the largest m/z gap
+        cut = int(np.argmax(np.diff(mz))) + 1
+        clusters = [np.arange(cut), np.arange(cut, len(mz))]
+    else:
+        # nearest seed for each data point; on a tie, the lower seed (as np.argmin)
+        j = np.clip(np.searchsorted(seeds, mz), 1, len(seeds) - 1) if len(seeds) > 1 else np.zeros(len(mz), int)
+        if len(seeds) > 1:
+            lower_closer = np.abs(seeds[j - 1] - mz) <= np.abs(seeds[j] - mz)
+            j = np.where(lower_closer, j - 1, j)
+        by_seed = np.argsort(j, kind='stable')               # keeps m/z order within each cluster
+        clusters = np.split(by_seed, np.searchsorted(j[by_seed], np.arange(1, len(seeds))))
+    return [_single_track_from_arrays(mz[c], scan[c], intensity[c], rt_length) for c in clusters if len(c)]
+
+
+def identify_mass_peaks_array(mz, mz_tolerance):
+    """
+    Array version of mass_functions.identify_mass_peaks on sorted m/z values:
+    peaks in the m/z distribution (at 0.0001 resolution), at least mz_tolerance apart.
+    Returns np.array of seed m/z values, or None if no peak.
+    """
+    from scipy.signal import find_peaks
+    tol4 = int(mz_tolerance * 10000)
+    size = max(2, int(0.5 * tol4))
+    mz4 = (mz * 10000).astype(np.int64)
+    counts = np.bincount(mz4 - mz4[0])
+    values = uniform_filter1d(counts, size=size, mode='nearest')
+    peaks, _ = find_peaks(values, distance=tol4)
+    if not len(peaks):
+        return None
+    return np.array([0.0001 * int(mz4[0] + ii) for ii in peaks])
+
+
+def _single_track_from_arrays(mz, scan, intensity, rt_length):
+    """
+    Array version of extract_single_track_fullrt_length: consensus m/z as the mean of median m/z
+    and the m/z of highest intensity; max intensity when multiple data points are in the same scan.
+    """
+    intensity_track = np.zeros(rt_length, dtype=INTENSITY_DATA_TYPE)
+    np.maximum.at(intensity_track, scan, intensity)
+    return ( 0.5 * (np.median(mz) + mz[np.argmax(intensity)]), intensity_track )
 
 
 def extract_single_track_fullrt_length(bin, rt_length, INTENSITY_DATA_TYPE=INTENSITY_DATA_TYPE):
