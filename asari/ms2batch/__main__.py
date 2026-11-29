@@ -85,8 +85,11 @@ def _index_from_flash_pickle(path, keep_metadata=True, intensity_weight='entropy
     Spectra in the pickle are already cleaned by ms_entropy, thus clean=False.
     """
     import pickle
-    with open(path, 'rb') as f:
-        entropy_search = pickle.load(f)
+    try:
+        with open(path, 'rb') as f:
+            entropy_search = pickle.load(f)
+    except ModuleNotFoundError as err:
+        raise ImportError("Converting a FlashEntropySearch .pkl requires ms_entropy: pip install ms_entropy") from err
     spectra = [entropy_search[i] for i in range(len(entropy_search.precursor_mz_array))]
     return SpectralIndex.build(spectra, keep_metadata=keep_metadata, clean=False,
                                intensity_weight=intensity_weight)

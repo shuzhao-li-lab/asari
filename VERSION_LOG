@@ -1,3 +1,12 @@
+v2.1.0 -> v2.1.1
+    GC reverse search is reproducible: matched features kept in order found instead of set order, which
+        varied between runs (Python str hash randomization) and changed quant_ion and some annotations.
+    jms-metabolite-services and metDataModel removed from requirements; search functions from mass2chem.
+    ms_entropy is optional: GC reverse search uses asari's own entropy similarity (tools.ms2.entropy_similarity,
+        same scores as ms_entropy within float32 precision); ms_entropy only needed for legacy .pkl
+        MS/MS databases, by `pip install "asari-metabolomics[legacy]"`.
+    Removed unused tuple-based mass track helpers in chromatograms.py; tests for extract_massTracks_.
+
 v2.0.0 -> v2.1.0
     GC retention index (RI) by linear interpolation between alkanes (van den Dool and Kratz), replacing lowess fit;
         alkanes measured per batch are averaged by median. Outside the standards, RI is extrapolated
@@ -19,9 +28,6 @@ v2.0.0 -> v2.1.0
         files, lower peak memory, identical mass tracks.
     Mass tracks are stored sparse, about 5x smaller, in the on-disk cache (ondisk mode) and in memory
         (memory mode); decoded to dense on access. Earlier dense caches still load.
-    GC reverse search is reproducible: matched features kept in order found instead of set order, which
-        varied between runs (Python str hash randomization) and changed quant_ion and some annotations.
-    jms-metabolite-services and metDataModel removed from requirements; search functions from mass2chem.
     process raises an error if no input file is processed; batch mass track extraction returns
         sample_registry fields by name.
 

@@ -31,9 +31,9 @@ import pandas as pd
 
 from scipy import sparse
 
-import ms_entropy as ME
 from mass2chem.search import build_centurion_tree
 from .tools.cosine import cosine_similarity
+from .tools.ms2 import entropy_similarity
 from .tools.msp_parser import MSP_dict, parse_msp_to_listdict, msp_standarize, parse_ri_value
 
 # from .mass_functions import complete_mass_paired_mapping, all_mass_paired_mapping
@@ -540,7 +540,7 @@ def batch_lib_reverse_search_score(
                             for feat in _matched_feature_ids])
             if _peaks.any():
                 # calculate_entropy_similarity
-                entropy_score = ME.calculate_entropy_similarity(
+                entropy_score = entropy_similarity(
                     _peaks, cpd.peaks,
                     ms2_tolerance_in_da = mz_tolerance_da,
                 )

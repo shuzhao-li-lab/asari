@@ -1,7 +1,6 @@
 mass2chem
 khipu-metabolomics>=3.0.0
 pymzml
-ms_entropy
 numpy
 scipy
 pandas

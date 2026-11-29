@@ -50,7 +50,7 @@ extensions = [
 
 # optional dependencies (extras viz, gc, plot) are not needed to build the API pages
 autodoc_mock_imports = ['panel', 'holoviews', 'hvplot', 'bokeh', 'param', 'matplotlib', 'seaborn',
-                        'plotly', 'sklearn', 'tkinter']
+                        'plotly', 'sklearn', 'tkinter', 'ms_entropy']
 
 napoleon_custom_sections = [('Updates', 'params_style'), ('Input', 'params_style'), ('Outputs', 'rubric')]
 

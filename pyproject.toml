@@ -30,7 +30,9 @@ viz = ["panel>=1.0", "holoviews", "hvplot", "bokeh"]
 gc = ["scikit-learn"]
 # misc plotting tools
 plot = ["matplotlib", "seaborn", "plotly"]
-all = ["asari-metabolomics[viz,gc,plot]"]
+# legacy .pkl MS/MS databases (FlashEntropySearch pickle); .npz index is preferred
+legacy = ["ms_entropy"]
+all = ["asari-metabolomics[viz,gc,plot,legacy]"]
 
 [project.urls]
 Homepage = "https://github.com/shuzhao-li/asari"

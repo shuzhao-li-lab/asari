@@ -306,6 +306,24 @@ def entropy_similarity_prepared(s1, s2, mz_tolerance=0.01):
     return float(min(max(score, 0.0), 1.0))
 
 
+def entropy_similarity(peaks_a, peaks_b, ms2_tolerance_in_da=0.02, noise_threshold=0.01):
+    """
+    Entropy similarity (Li et al. 2021) between two spectra of (m/z, intensity) peaks,
+    with cleaning and entropy weighting as ms_entropy.calculate_entropy_similarity
+    (peaks merged within 2 * ms2_tolerance_in_da, noise below noise_threshold * base peak removed).
+    Same scores as ms_entropy within float32 precision, without the dependency.
+    Returns score in [0, 1].
+    """
+    from ..ms2batch.preprocess import clean_spectra, entropy_weight
+    mz, intensity, offsets = clean_spectra([np.asarray(peaks_a, dtype=float), np.asarray(peaks_b, dtype=float)],
+                                           precursor_mz=None, noise_threshold=noise_threshold,
+                                           min_peak_distance=2 * ms2_tolerance_in_da)
+    weighted = entropy_weight(intensity, offsets)
+    s1, s2 = [np.column_stack([mz[offsets[i]:offsets[i + 1]], weighted[offsets[i]:offsets[i + 1]]]).astype(float)
+              for i in (0, 1)]
+    return entropy_similarity_prepared(s1, s2, ms2_tolerance_in_da)
+
+
 def _cosine_prepared(s1, s2, mz_tolerance=0.01):
     """Greedy cosine on sum-normalized (k, 2) arrays, with sqrt intensity."""
     if len(s1) == 0 or len(s2) == 0:

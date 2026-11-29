@@ -168,8 +168,11 @@ class LCMSMS_Annotation:
         elif ext in ('.pkl', '.pickle'):
             print("Warning: pickle files are not secure to share; please convert the database to .npz by "
                   f"`python -m asari.ms2batch index {database_file} <library.npz>`.")
-            with open(database_file, 'rb') as f:
-                self.entropy_search = pickle.load(f)
+            try:
+                with open(database_file, 'rb') as f:
+                    self.entropy_search = pickle.load(f)
+            except ModuleNotFoundError as err:
+                raise ImportError("Loading a .pkl MS/MS database (FlashEntropySearch) requires ms_entropy: `pip install \"asari-metabolomics[legacy]\"` or `pip install ms_entropy`. Better, convert it once to .npz by `python -m asari.ms2batch index <library.pkl> <library.npz>`.") from err
             print(f"Loaded database of {len(self.entropy_search.precursor_mz_array)} spectra from {database_file}.")
             return self.entropy_search
         else:

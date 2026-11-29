@@ -24,7 +24,7 @@ pip3 install asari-metabolomics
 
 - Add `--upgrade` to update. The GitHub repo (https://github.com/shuzhao-li/asari) is often ahead of PyPI; from source, run `python3 -m asari.main ...`.
 - Requires Python 3.9+ (see `pyproject.toml`).
-- The core package is compact and cloud friendly. Optional extras: `pip install "asari-metabolomics[viz]"` for the dashboard (`asari viz`), `[gc]` for NMF deconvolution, `[plot]` for plotting tools, or `[all]`.
+- The core package is compact and cloud friendly. Optional extras: `pip install "asari-metabolomics[viz]"` for the dashboard (`asari viz`), `[gc]` for NMF deconvolution, `[plot]` for plotting tools, `[legacy]` for .pkl MS/MS databases (ms_entropy), or `[all]`.
 
 Input data are centroided mzML files. Thermo .RAW files can be converted by [ThermoRawFileParser](https://github.com/compomics/ThermoRawFileParser); msconvert in [ProteoWizard](https://proteowizard.sourceforge.io/tools.shtml) handles most vendor formats.
 
@@ -115,10 +115,18 @@ asari viz -i mydir/study1_<ts>
 ## Asari suite and related projects
 
 - asari (https://github.com/shuzhao-li/asari, https://pypi.org/project/asari-metabolomics/)
-- metDataModel: data models for metabolomics (https://github.com/shuzhao-li-lab/metDataModel)
+
+Required by asari (installed with it, see `requirements.txt`):
+
 - mass2chem: utilities for mass spectrometry data and annotation (https://github.com/shuzhao-li-lab/mass2chem)
-- khipu: generalized, low-level annotation of MS metabolomics (https://github.com/shuzhao-li-lab/khipu)
-- JMS: Json's Metabolite Services (https://github.com/shuzhao-li-lab/JMS)
+- khipu (>= 3.0): generalized, low-level annotation of MS metabolomics, used by `deconvolute` (https://github.com/shuzhao-li-lab/khipu)
+- pymzml, numpy, scipy, pandas, statsmodels (>= 0.14), pyyaml, requests, tqdm, json_tricks, pathvalidate
+
+Related, not required:
+
+- ms_entropy: Flash entropy search (https://github.com/YuanyueLi/MSEntropy); asari implements entropy similarity in `ms2batch` and needs ms_entropy only for legacy .pkl databases (`[legacy]` extra)
+- metDataModel: data models for metabolomics, whose concepts asari follows (https://github.com/shuzhao-li-lab/metDataModel)
+- JMS: Json's Metabolite Services, no longer used by asari since 2.1 (https://github.com/shuzhao-li-lab/JMS)
 - pcpfm: full pipeline including asari processing, QC and annotation (https://github.com/shuzhao-li-lab/PythonCentricPipelineForMetabolomics)
 
 Citation: Li et al. Nature Communications 14.1 (2023): 4113, https://doi.org/10.1038/s41467-023-39889-1.

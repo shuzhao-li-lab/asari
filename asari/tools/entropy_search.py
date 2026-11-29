@@ -1,10 +1,9 @@
-"""MS/MS spectral search by flash entropy similarity."""
+"""MS/MS spectral search on a legacy FlashEntropySearch pickle (ms_entropy, optional: pip install ms_entropy)."""
 
 import json
 import numpy as np
 from tqdm import tqdm
 import pickle
-from ms_entropy import FlashEntropySearch
 
 param = {
     "ion_mode": "positive",
