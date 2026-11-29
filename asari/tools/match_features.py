@@ -1,7 +1,7 @@
 """Match features by m/z and retention time."""
 
-from jms.search import (build_centurion_tree,
-                        find_all_matches_centurion_indexed_list)
+from mass2chem.search import (build_centurion_tree,
+                             find_all_matches_centurion_indexed_list)
 
 def get_featureList(infile, start_row=1, mz_col=0, rt_col=1, sep='\t'):
     """Read features from infile and return a list of json peaks.
@@ -18,7 +18,7 @@ def get_featureList(infile, start_row=1, mz_col=0, rt_col=1, sep='\t'):
 
 def list_match_lcms_features(list1, list2, mz_ppm=5, rt_tolerance=5):
     """Match all features from list1 to list2 by mz_ppm and rt_tolerance. rt_tolerance unit follows the unit in lists.
-    Using jms.search.build_centurion_tree(), jms.search.find_all_matches_centurion_indexed_list()
+    Using mass2chem.search.build_centurion_tree(), mass2chem.search.find_all_matches_centurion_indexed_list()
     input format list1 = [{'mz': 133.0970, 'rtime': 654.24, 'id': 'row555'}, ...]
 
     return dict_mapped
@@ -64,7 +64,7 @@ def bidirectional_match(list1, list2, mz_ppm=5, rt_tolerance=5):
 def best_mz_match_lcms_features(list1, list2, mz_ppm=5, rt_tolerance=5):
     """Match all features from list1 to list2 by mz_ppm and rt_tolerance, getting best match by minimal mz shift.
     rt_tolerance unit follows the unit in lists.
-    Using jms.search.build_centurion_tree(), jms.search.find_all_matches_centurion_indexed_list()
+    Using mass2chem.search.build_centurion_tree(), mass2chem.search.find_all_matches_centurion_indexed_list()
     input format list1 = [{'mz': 133.0970, 'rtime': 654.24, 'id': 'row555'}, ...]
 
     return dict_mapped
@@ -92,7 +92,7 @@ def best_mz_match_lcms_features(list1, list2, mz_ppm=5, rt_tolerance=5):
 def best_rt_match_lcms_features(list1, list2, mz_ppm=5, rt_tolerance=5):
     """Match all features from list1 to list2 by mz_ppm and rt_tolerance, getting best match by minimal mz shift.
     rt_tolerance unit follows the unit in lists.
-    Using jms.search.build_centurion_tree(), jms.search.find_all_matches_centurion_indexed_list()
+    Using mass2chem.search.build_centurion_tree(), mass2chem.search.find_all_matches_centurion_indexed_list()
     input format list1 = [{'mz': 133.0970, 'rtime': 654.24, 'id': 'row555'}, ...]
 
     return dict_mapped

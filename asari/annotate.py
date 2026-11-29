@@ -26,7 +26,6 @@ import numpy as np
 import importlib.resources as pkg_resources
 from pathvalidate import sanitize_filename
 
-# from jms.dbStructures import knownCompoundDatabase, ExperimentalEcpdDatabase
 from . import db
 from .default_parameters import (PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg)
 from .utils import NpEncoder, is_extended_modification

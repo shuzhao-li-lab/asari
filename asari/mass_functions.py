@@ -780,7 +780,7 @@ def nn_cluster_by_mz_seeds(bin_data_tuples, mz_tolerance, presorted=True):
     """
     Complete NN clustering, by assigning each data tuple to its closest m/z seed.
     This is used for both m/z alignment and mass track construction.
-    See `chromatograms.build_chromatogram_by_mz_clustering`
+    See `chromatograms.bin_to_mass_tracks_array` (same assignment, vectorized)
     and `constructors.MassGrid.bin_track_mzs`.
 
     Parameters

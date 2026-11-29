@@ -4,10 +4,7 @@ Use integers for RT scan numbers and intensities.
 Flexible binning based on ppm accuracy.
 Use mz tol (default 5 pmm) in XIC construction.
 XICs without neighbors within x ppm are considered specific (i.e. high selectivity).
-Low selectivity regions will be still inspected to determine the true number of XICs. 
-
-the old helper functions (get_thousandth_bins, bin_to_mass_tracks, extract_single_track_fullrt_length 
-and the two build_chromatogram_* functions) are no longer used. 
+Low selectivity regions will be still inspected to determine the true number of XICs.
 """
 
 from operator import itemgetter
@@ -19,8 +16,7 @@ from scipy import interpolate
 from scipy.ndimage import uniform_filter1d
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
-from .mass_functions import (check_close_mzs,
-                             nn_cluster_by_mz_seeds)
+from .mass_functions import check_close_mzs
 
 INTENSITY_DATA_TYPE = np.float32
 
@@ -161,7 +157,7 @@ def extract_massTracks_(infile,
 
 def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timepoints=5, min_peak_height=1000):
     """
-    Array version of get_thousandth_bins, used by extract_massTracks_.
+    Bin data points into flexible m/z bins for mass track construction, used by extract_massTracks_.
     Data points (co-indexed arrays of m/z, scan number, intensity) are indexed by m/z to 0.001 amu;
     0.001 bins with at least min_timepoints points are merged if adjacent or within ppm tolerance.
     A merged bin is kept if its max intensity >= min_peak_height and,
@@ -207,7 +203,7 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
 
 def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5):
     """
-    Array version of bin_to_mass_tracks, used by extract_massTracks_.
+    Mass tracks from a bin of data points, used by extract_massTracks_.
     Construct mass tracks from a bin that may exceed proper m/z range (i.e. over mz_tolerance_ppm),
     by nearest m/z seed clustering (as nn_cluster_by_mz_seeds) if needed.
 
@@ -257,133 +253,12 @@ def identify_mass_peaks_array(mz, mz_tolerance):
 
 def _single_track_from_arrays(mz, scan, intensity, rt_length):
     """
-    Array version of extract_single_track_fullrt_length: consensus m/z as the mean of median m/z
+    A mass track of full RT length from data points: consensus m/z as the mean of median m/z
     and the m/z of highest intensity; max intensity when multiple data points are in the same scan.
     """
     intensity_track = np.zeros(rt_length, dtype=INTENSITY_DATA_TYPE)
     np.maximum.at(intensity_track, scan, intensity)
     return ( 0.5 * (np.median(mz) + mz[np.argmax(intensity)]), intensity_track )
-
-
-def extract_single_track_fullrt_length(bin, rt_length, INTENSITY_DATA_TYPE=INTENSITY_DATA_TYPE):
-    """
-    Build a mass track from a bin of data points already in limited m/z range.
-    A mass track is an EIC for full RT range, without separating the mass traces.
-    Consensus m/z is taken as the mean of median m/z and the m/z of highest intensity, to be more robust.
-    When multiple data points exist in the same scan (same RT), max intensity is used.
-
-    Parameters
-    ----------
-    bin : list[tuple]
-        data points, in format of [(mz_int, scan_num, intensity_int), ...].
-    rt_length : int
-        full number of scans.
-    INTENSITY_DATA_TYPE :numpy.dtype, optional, default to np.float32.
-
-    Returns
-    -------
-    a massTrack as ( mz, np.array(intensities at full rt range) ).
-    """
-    mzs = [x[0] for x in bin]
-    ints = [x[2] for x in bin]
-    mz = 0.5 * (np.median(mzs) + mzs[np.argmax(ints)])  # safer option
-    intensity_track = np.zeros(rt_length, dtype=INTENSITY_DATA_TYPE)
-    for r in bin:                                       # this gets max intensity on the same RT scan
-        intensity_track[r[1]] = max(r[2], intensity_track[r[1]])
-    return ( mz, intensity_track )
-
-
-def bin_to_mass_tracks(bin_data_tuples, rt_length, mz_tolerance_ppm=5):
-    """
-    Construct mass tracks from data that may exceed proper m/z range (i.e. over mz_tolerance_ppm).
-    A mass track is an EIC for full RT range, without separating the mass traces.
-    Imperfect ROIs will be examined in ``extract_massTracks_`` and merged if needed.
-
-    Parameters
-    ----------
-    bin_data_tuples : list[tuple]
-        a flexible bin by units of 0.001 amu, in format of
-        [(mz, scan_num, intensity_int), ...]. This may or may not be within mz_tolerance_ppm.
-    rt_length : int
-        full number of scans.
-    mz_tolerance_ppm: float, optional, default: 5
-
-    Returns
-    -------
-    a list of massTracks as [(mz, np.array(intensities at full rt range)), ...].
-
-    See also
-    --------
-    extract_single_track_fullrt_length
-    """
-    bin_data_tuples.sort()   # by m/z, ascending
-    mz_range = bin_data_tuples[-1][0] - bin_data_tuples[0][0]
-    mz_tolerance = bin_data_tuples[0][0] * 0.000001 * mz_tolerance_ppm
-    # important: double tol_ range here as mean_mz falls in single tol_
-    if mz_range < mz_tolerance * 2:
-        return [extract_single_track_fullrt_length(bin_data_tuples, rt_length)]
-    else:
-        ROIs = build_chromatogram_by_mz_clustering(bin_data_tuples, rt_length, mz_tolerance)
-        return [extract_single_track_fullrt_length(R, rt_length) for R in ROIs]
-
-
-def build_chromatogram_intensity_aware(bin_data_tuples, rt_length, mz_tolerance):
-    """
-    Chromatogram builder as in ADAP for testing.
-    Start with highest intensity, going down by intensity and include data points within mz_tolerance.
-    Repeat until no track is detected. Without requiring continuous RT,
-    which is handled in extract_single_track_fullrt_length.
-    Default in asari is build_chromatogram_by_mz_clustering.
-
-    Parameters
-    ----------
-    bin_data_tuples: list[tuple]
-        a flexible bin in format of [(mz, scan_num, intensity_int), ...].
-    rt_length: int
-        number of scans (NOT USED, remove from call signature in future)
-    mz_tolerance_ppm: float
-        m/z tolerance in part-per-million. Used to seggregate m/z regions here.
-
-    Returns
-    -------
-    assigned:
-        separated bins of [(mz, scan_num, intensity_int), ...],
-        prototype of extracted ion chromatograms to be used by extract_single_track_fullrt_length.
-    """
-    bin_data_tuples.sort(key=itemgetter(2), reverse=True)
-    assigned, remaining = [], bin_data_tuples
-    while remaining:
-        seed, tmp_remaining = [remaining[0]], []
-        for T in remaining[1:]:
-            if abs(T[0] - seed[0][0]) < mz_tolerance:
-                seed.append(T)
-            else:
-                tmp_remaining.append(T)
-        assigned.append( seed )
-        remaining = tmp_remaining
-
-    return assigned
-
-
-def build_chromatogram_by_mz_clustering(bin_data_tuples, rt_length, mz_tolerance):
-    """
-    Generates a list of prototype extracted ion chromatograms to be used
-    by extract_single_track_fullrt_length.
-
-    Parameters
-    ----------
-    bin_data_tuples : list[tuple]
-        a flexible bin in format of [(mz, scan_num, intensity_int), ...].
-    rt_length: int
-        number of scans (NOT USED, remove from call signature in future)
-    mz_tolerance : float
-        precomputed based on m/z and ppm, e.g. 5 ppm of 80 = 0.0004;  5 ppm of 800 = 0.0040.
-
-    Returns
-    -------
-    A list of clusters as separated bins, each bin as [(mz, scan_num, intensity_int), ...]
-    """
-    return nn_cluster_by_mz_seeds(bin_data_tuples, mz_tolerance, presorted=False)
 
 
 def merge_two_mass_tracks(T1, T2):
@@ -402,73 +277,6 @@ def merge_two_mass_tracks(T1, T2):
     The merged mass track. The mz value is averaged between tracks, intensities are summed pair-wise.
     """
     return ( 0.5 * (T1[0] + T2[0]), T1[1] + T2[1] )
-
-
-def get_thousandth_bins(mzTree, mz_tolerance_ppm=5, min_timepoints=5, min_peak_height=1000):
-    """
-    Bin an mzTree into a list of data bins, to feed to `bin_to_mass_tracks`.
-    These data bins can form a single mass track, or span larger m/z region
-    if the m/z values cannot be resolved into discrete tracks here.
-
-    Parameters
-    ----------
-    mzTree: dict[list[tuples]]
-        indexed data points, {thousandth_mz: [(mz, ii, intensity_int)...], ...}.
-        (all data points indexed by m/z to thousandth precision, i.e. 0.001 amu).
-    mz_tolerance_ppm:  float, optional, default: 5
-        m/z tolerance in part-per-million. Used to seggregate m/z regsions here.
-    min_timepoints: int, optional, default: 5
-        minimal consecutive scans to be considered real signal.
-    min_peak_height: float, optional, default: 1000
-        a bin is not considered if the max intensity < min_peak_height.
-
-    Returns
-    -------
-    a list of flexible bins, [ [(mz, scan_num, intensity_int), ...], ... ]
-    """
-    def __rough_check_consecutive_scans__(datatuples, gap_allowed=2, min_timepoints=min_timepoints):
-        # check if the mass trace has at least min_timepoints consecutive scans
-        # datatuples are a list of data points in format of (mz_int, scan_num, intensity_int)
-        _checked = True
-        check_max_len = 4 * min_timepoints                  # give longer traces a pass for now
-        if len(datatuples) < check_max_len:
-            min_check_val = gap_allowed + min_timepoints -1 # step is 4 in five consecutive values without gap
-            rts = sorted([x[1] for x in datatuples])
-            steps = [rts[ii]-rts[ii-min_timepoints+1] for ii in range(min_timepoints-1, len(rts))]
-            if min(steps) > min_check_val:
-                _checked = False
-        return _checked
-
-    def __check_min_peak_height__(datatuples, min_peak_height):
-        return max([x[2] for x in datatuples]) >= min_peak_height
-
-    tol_ = 0.000001 * mz_tolerance_ppm
-    ks = sorted([k for k,v in mzTree.items() if len(v) >= min_timepoints]) # ascending order enforced
-    bins_of_bins = []
-    tmp = [ks[0]]
-    for ii in range(1, len(ks)):
-        _delta = ks[ii] - ks[ii-1]
-        # merge adjacent bins if they are next to each other or within ppm tolerance
-        # This may create bins bigger than tolerance, but will be dealt in bin_to_mass_tracks
-        if _delta==1 or _delta < tol_ * ks[ii]:
-            tmp.append(ks[ii])
-        else:
-            bins_of_bins.append(tmp)
-            tmp = [ks[ii]]
-    bins_of_bins.append(tmp)    # the last one at end of loop
-
-    good_bins = []
-    for bin in bins_of_bins:
-        datatuples = []
-        for b in bin:
-            datatuples += mzTree[b]
-        # check the presence of min consecutive RT in small traces, to filter out more noises
-        # e.g. in an example datafile, 5958 reduced to 4511 traces
-        if __check_min_peak_height__(datatuples, min_peak_height) and __rough_check_consecutive_scans__(datatuples):
-            good_bins.append(datatuples)
-
-    # del mzTree
-    return good_bins
 
 
 # -----------------------------------------------------------------------------

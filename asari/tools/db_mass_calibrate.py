@@ -2,6 +2,7 @@
 Placeholder for m/z calibration of features against a known compound database.
 
 Moved out of LCMS_Annotation (annotate.py) in asari 2.0, not used in processing or annotation.
+Requires jms-metabolite-services (not an asari dependency) for knownCompoundDatabase.
 Example use:
 
     from jms.dbStructures import knownCompoundDatabase

@@ -32,7 +32,7 @@ import pandas as pd
 from scipy import sparse
 
 import ms_entropy as ME
-from jms.search import build_centurion_tree
+from mass2chem.search import build_centurion_tree
 from .tools.cosine import cosine_similarity
 from .tools.msp_parser import MSP_dict, parse_msp_to_listdict, msp_standarize, parse_ri_value
 
@@ -332,8 +332,9 @@ def get_matched_features_per_cpd(cpd, mz_centurion_tree,
                                if abs(feat['mz'] - peak[0]) < mz_tolerance_da and
                                abs(feat['RI'] - cpd.RI) < ri_tolerance
                                ]
-    # redundant features are fetched above, thus set to uniques
-    return list(set(_matched_feature_ids))
+    # redundant features are fetched above; unique IDs in order found, not set order,
+    # which varies between Python processes (str hash randomization) and changes quant_ion ties
+    return list(dict.fromkeys(_matched_feature_ids))
 
 def distill_correlated_features(matched_feature_ids, feature_dataframe, corr_cutoff):
     """Select core set of correlated features from matched_features.

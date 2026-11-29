@@ -1,7 +1,5 @@
-metDataModel
 mass2chem
 khipu-metabolomics>=3.0.0
-jms-metabolite-services>=0.5.7
 pymzml
 ms_entropy
 numpy
