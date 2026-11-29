@@ -12,6 +12,7 @@ Heavy lifting is in constructors.CompositeMap,
 import time
 import os
 import pickle
+import numpy as np
 
 import json_tricks as json
 from mass2chem.search import find_mzdiff_pairs_from_masstracks
@@ -322,7 +323,7 @@ def single_sample_EICs_(job):
     status:mzml_parsing, status:eic ('passed' or 'failed'), data_location (pickle file in ondisk mode),
     max_scan_number, list_scan_numbers, list_retention_time (scans start from 0),
     track_mzs, number_anchor_mz_pairs, anchor_mz_pairs (13C/12C m/z pairs, used for m/z alignment
-    and reference selection), acquisition_time, sample_data (in memory mode, with sparse mass tracks; else {}).
+    and reference selection), acquisition_time, tic (total ion current per MS1 scan), sample_data (in memory mode, with sparse mass tracks; else {}).
     A failed sample has only the two status fields.
     """
     sample_id, infile, outfile, parameters = job
@@ -392,6 +393,7 @@ def single_sample_EICs_(job):
             'number_anchor_mz_pairs': new['number_anchor_mz_pairs'],
             'anchor_mz_pairs': anchor_mz_pairs,
             'acquisition_time': new['acquisition_time'],
+            'tic': np.asarray(xdict['tic'], dtype=np.float32),     # total ion current per MS1 scan
             'sample_data': new if parameters['database_mode'] == 'memory' else {},
         }
     except Exception as e:
