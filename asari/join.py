@@ -23,7 +23,7 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
 from .mass_functions import (flatten_tuplelist,
-                             landmark_guided_dict_mapping,
+                             landmark_guided_gradient_mapping,
                              check_close_mzs)
 from .experiment import ext_Experiment
 from .constructors import (CompositeMap, MassGrid)
@@ -48,8 +48,9 @@ def join_tables(file_list_paths, parameters):
     because the latter uses positional indexes but this function reuses old IDs.
     Therefore, the sample-wise MassGrid building is standalone version here.
 
-    The landmark_guided_dict_mapping function has mass calibration,
-    triggered by correction_tolerance_ppm (1 default).
+    Mass tracks are aligned by landmark_guided_gradient_mapping, from high to low intensity
+    (max feature peak_area per mass track), with mass calibration triggered by correction_tolerance_ppm
+    (1 default); no satellite tracks, as close tracks are combined later in consolidate_track_features.
 
     Format of composite feature is like:
     {'id': 'F00000501m', 'mz': 284.2945, 'rtime': 1116.97, 'parent_masstrack_id': 107, 'height': 150503047, 'rtime_left_base': 1115.77, 'rtime_right_base': 1118.17,
@@ -109,28 +110,33 @@ def join_tables(file_list_paths, parameters):
     reverse_ref_dict = {x['id_number']:ii for ii,x in enumerate(MG.reference_sample_instance.list_mass_tracks)}
     # redo index
     REF_landmarks = [reverse_ref_dict[x] for x in MG._mz_landmarks_]
+    # intensity per MassGrid row, from max feature peak_area per mass track, for gradient m/z mapping
+    REF_intensities = [0.0] * len(REF_reference_mzdict)
+    for track_id, value in track_max_peak_area(tables[0]).items():
+        if track_id in reverse_ref_dict:
+            REF_intensities[reverse_ref_dict[track_id]] = value
     print("Scan number is arbitrary in the `join` process. \nMassGrid alignment and composite peak detection are similar to raw data processing.\n")
 
     for table in tables[1:]:
         print(f"Adding to MassGrid {table['input_file']}.")
-        _N1 = len(REF_reference_mzdict)
         new_reference_map2 = {}
-        # similar flow as MG.add_sample() but using dict as input
-        SM_mzdict = {x['id_number']: x['mz']
-                     for x in table['sample_data']['list_mass_tracks']}
-        mapped_pairs, dict2_unmapped, _r = landmark_guided_dict_mapping(
-            REF_reference_mzdict, REF_landmarks, SM_mzdict, table['_mz_landmarks_']
+        # as MG.add_sample(), on mass track IDs of the table (list positions converted back to IDs)
+        sm_ids = [x['id_number'] for x in table['sample_data']['list_mass_tracks']]
+        sm_mzlist = [x['mz'] for x in table['sample_data']['list_mass_tracks']]
+        sm_position = {k: ii for ii, k in enumerate(sm_ids)}
+        sm_landmarks = [sm_position[k] for k in table['_mz_landmarks_'] if k in sm_position]
+        sm_peak_area = track_max_peak_area(table)
+        sm_intensities = [sm_peak_area.get(k, 0.0) for k in sm_ids]
+        ref_mzlist = [REF_reference_mzdict[ii] for ii in range(len(REF_reference_mzdict))]
+        new_reference_mzlist, map2, _, _r, REF_intensities, _ = landmark_guided_gradient_mapping(
+            ref_mzlist, REF_landmarks, REF_intensities, sm_mzlist, sm_landmarks, sm_intensities,
+            std_ppm=parameters['mz_tolerance_ppm'],
+            correction_tolerance_ppm=parameters['correction_tolerance_ppm'],
+            satellite_ratio=0,
         )
-        for p in mapped_pairs:  # updating ref m/z here
-            REF_reference_mzdict[p[0]] = 0.5*( REF_reference_mzdict[p[0]] + SM_mzdict[p[1]] )
-            new_reference_map2[p[0]] = p[1]
-        for ii,idx in enumerate(dict2_unmapped):
-            REF_reference_mzdict[_N1 + ii] = SM_mzdict[idx]
-            new_reference_map2[_N1 + ii] = idx
-            # update landmark m/z values using the new index numbers as part of new_reference_mzlist
-            # Not important to add more landmarks.
-            # if idx in table['_mz_landmarks_']:
-            #    REF_landmarks.append(_N1 + ii)
+        REF_reference_mzdict = dict(enumerate(new_reference_mzlist))
+        new_reference_map2 = {ii: sm_ids[jj] for ii, jj in enumerate(map2) if jj is not None}
+        # REF_landmarks are not extended with new rows; not important for join
 
         # Update MassGrid
         new_num_rows = len(REF_reference_mzdict)
@@ -509,6 +515,15 @@ def verify_path_list(file_list_paths, filename_contains='Feature_table.tsv'):
                         infile = legacy
                 new.append(infile)
     return new
+
+def track_max_peak_area(table):
+    """Max feature peak_area per mass track (parent_masstrack_id) of a table from read_table_to_json."""
+    result = {}
+    for f in table['sample_data']['list_features']:
+        k = f['parent_masstrack_id']
+        result[k] = max(result.get(k, 0.0), float(f['peak_area']))
+    return result
+
 
 def read_table_to_json(feature_table_file):
     """
