@@ -375,6 +375,7 @@ class ext_Experiment:
             'dict_scan_rtime': self.CMAP.dict_scan_rtime,
             'list_mass_tracks': self.CMAP.composite_mass_tracks,
             'MassGrid': dict(self.CMAP.MassGrid),
+            'satellite_tracks': self.CMAP.satellite_tracks,
         }
         outfile = os.path.join(self.parameters['outdir'], 'cmap.pickle')
         with open(outfile, 'wb') as f:

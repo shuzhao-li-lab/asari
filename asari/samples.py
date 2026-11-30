@@ -97,6 +97,7 @@ class SimpleSample:
         self.sample_id = registry['sample_id']
         self.data_location = registry['data_location']
         self.track_mzs = registry['track_mzs']
+        self.track_max_intensity = registry.get('track_max_intensity')  # co-indexed with track_mzs
         self.max_scan_number = registry['max_scan_number']
         self.anchor_mz_pairs = registry['anchor_mz_pairs']
         self.rt_numbers = registry['list_scan_numbers']

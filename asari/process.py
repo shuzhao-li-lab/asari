@@ -30,7 +30,10 @@ from .samples import encode_mass_tracks
 
 def workflow_setup(list_input_files, parameters):
     """
-    This defines the main work flow in processing a list of LC-MS files,
+    This defines the main work flow in processing a list of LC-MS or GC-MS files, 
+    and uses sample_registry for parallel processing (batch_EIC_from_samples_),
+    where mass tracks are extracted per sample. 
+    Returns ext_Experiment instance. 
     """
     sample_registry = register_samples(list_input_files)
     if parameters['database_mode'] == 'auto':
@@ -322,7 +325,7 @@ def single_sample_EICs_(job):
     (sample_id, dict of sample_registry fields):
     status:mzml_parsing, status:eic ('passed' or 'failed'), data_location (pickle file in ondisk mode),
     max_scan_number, list_scan_numbers, list_retention_time (scans start from 0),
-    track_mzs, number_anchor_mz_pairs, anchor_mz_pairs (13C/12C m/z pairs, used for m/z alignment
+    track_mzs, track_max_intensity (max height per track, co-indexed with track_mzs), number_anchor_mz_pairs, anchor_mz_pairs (13C/12C m/z pairs, used for m/z alignment
     and reference selection), acquisition_time, tic (total ion current per MS1 scan), sample_data (in memory mode, with sparse mass tracks; else {}).
     A failed sample has only the two status fields.
     """
@@ -390,6 +393,7 @@ def single_sample_EICs_(job):
             'list_scan_numbers': xdict['rt_numbers'],
             'list_retention_time': xdict['rt_times'],
             'track_mzs': new['track_mzs'],
+            'track_max_intensity': np.array([t[1].max() for t in xdict['tracks']], dtype=np.float32),
             'number_anchor_mz_pairs': new['number_anchor_mz_pairs'],
             'anchor_mz_pairs': anchor_mz_pairs,
             'acquisition_time': new['acquisition_time'],

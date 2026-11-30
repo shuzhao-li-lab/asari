@@ -17,6 +17,7 @@ from mass2chem.search import find_mzdiff_pairs_from_masstracks
 from .mass_functions import (flatten_tuplelist,
                             landmark_guided_mapping,
                             calculate_selectivity,
+                            landmark_guided_gradient_mapping,
                             nn_cluster_by_mz_seeds)
 from .chromatograms import (INTENSITY_DATA_TYPE,
                             rt_lowess_calibration_debug,
@@ -208,6 +209,11 @@ class MassGrid:
         # Add ref mz as a column to MassGrid; ref mzlist will be dynamic updated in MassGrid["mz"]
         self.MassGrid['mz'] = reference_mzlist
         self.MassGrid[ reference_sample.name ] = [ x['id_number'] for x in ref_list_mass_tracks ]
+        # intensity per MassGrid row (max track height in samples added), for gradient m/z mapping
+        self._ref_intensities = [float(np.max(x['intensity'])) if 'intensity' in x else 0.0
+                                 for x in ref_list_mass_tracks]
+        # weak satellite tracks per sample, {sample name: {MassGrid row: [track id_numbers]}}
+        self.satellite_tracks = {}
         self.experiment.all_samples.append(reference_sample)
 
 
@@ -224,7 +230,7 @@ class MassGrid:
         Updates
         -------
         self._mz_landmarks_ :
-            landmark m/z values that match to 13C/12C and Na/H patterns
+            landmark m/z values that match to 13C/12C patterns
         self.MassGrid :
             DataFrame with reference sample as first entry
         self.experiment.all_samples :
@@ -232,15 +238,33 @@ class MassGrid:
         """
         print("Adding sample to MassGrid,", sample.name)
         mzlist = [x[0] for x in sample.track_mzs]
-        new_reference_mzlist, new_reference_map2, updated_REF_landmarks, _r = \
-            landmark_guided_mapping(
-                list(self.MassGrid['mz']),
-                self._mz_landmarks_,
-                mzlist,
-                sample._mz_landmarks_,
-                std_ppm = self.experiment.parameters['mz_tolerance_ppm'],
-                correction_tolerance_ppm = self.experiment.parameters['correction_tolerance_ppm']
-                )
+        if sample.track_max_intensity is not None and getattr(self, '_ref_intensities', None) is not None:
+            # m/z mapping from high to low intensity tracks
+            new_reference_mzlist, new_reference_map2, updated_REF_landmarks, _r, self._ref_intensities, satellites = \
+                landmark_guided_gradient_mapping(
+                    list(self.MassGrid['mz']),
+                    self._mz_landmarks_,
+                    self._ref_intensities,
+                    mzlist,
+                    sample._mz_landmarks_,
+                    sample.track_max_intensity,
+                    std_ppm = self.experiment.parameters['mz_tolerance_ppm'],
+                    correction_tolerance_ppm = self.experiment.parameters['correction_tolerance_ppm']
+                    )
+            if satellites:      # track index in sample.track_mzs is the track id_number
+                self.satellite_tracks[sample.name] = {
+                    row: [sample.track_mzs[jj][1] for jj in jjs] for row, jjs in satellites.items()}
+        else:
+            # no track intensities, e.g. older sample registry
+            new_reference_mzlist, new_reference_map2, updated_REF_landmarks, _r = \
+                landmark_guided_mapping(
+                    list(self.MassGrid['mz']),
+                    self._mz_landmarks_,
+                    mzlist,
+                    sample._mz_landmarks_,
+                    std_ppm = self.experiment.parameters['mz_tolerance_ppm'],
+                    correction_tolerance_ppm = self.experiment.parameters['correction_tolerance_ppm']
+                    )
 
         NewGrid = pd.DataFrame(
             np.full((len(new_reference_mzlist), 1+self._number_of_samples_), None),
@@ -255,6 +279,71 @@ class MassGrid:
 
         self.experiment.all_samples.append(sample)
 
+
+    def merge_complementary_rows(self, std_ppm=5):
+        """
+        Merge MassGrid rows within std_ppm of each other if no sample has a track in more than one of them.
+        After m/z alignment, the same ion can end up in two close rows (e.g. within 3-4 ppm), with
+        some samples mapped to one and other samples to the other, which splits its features.
+        Rows are scanned in m/z order and grouped while the next row is within std_ppm of the group's
+        m/z and its samples are disjoint from the group's; each group becomes one row, holding the one
+        track of each sample. Rows where a sample has tracks in both are kept apart, as the sample itself
+        resolved them. Run after the grid is built and before composite mass tracks.
+
+        Updates
+        -------
+        self.MassGrid : merged rows, re-indexed from 0; m/z as mean of member rows weighted by sample counts.
+        self._mz_landmarks_, self.satellite_tracks, self._ref_intensities : re-indexed to merged rows.
+        Returns number of rows removed.
+        """
+        G = self.MassGrid
+        samples = [c for c in G.columns if c != 'mz']
+        mz = G['mz'].values.astype(float)
+        present = G[samples].notna().values
+        order = np.argsort(mz, kind='stable')
+        groups, group, group_present, group_mz, group_n = [], [], None, 0.0, 0
+        for r in order:
+            n = present[r].sum()
+            if group and (mz[r] - group_mz) < group_mz * std_ppm * 0.000001 and not (group_present & present[r]).any():
+                group.append(r)
+                group_present = group_present | present[r]
+                group_mz = (group_mz * group_n + mz[r] * n) / max(group_n + n, 1)
+                group_n += n
+            else:
+                if group:
+                    groups.append(group)
+                group, group_present, group_mz, group_n = [r], present[r].copy(), mz[r], n
+        if group:
+            groups.append(group)
+        removed = len(G) - len(groups)
+        if not removed:
+            return 0
+
+        groups.sort(key=min)                                    # keep original row order, reference rows first
+        old_to_new = {r: ii for ii, g in enumerate(groups) for r in g}
+        values = G[samples].values
+        new_values = np.full((len(groups), len(samples)), None, dtype=object)
+        new_mz = np.zeros(len(groups))
+        for ii, g in enumerate(groups):
+            counts = present[g].sum(axis=1)
+            new_mz[ii] = np.average(mz[g], weights=np.maximum(counts, 1))
+            for r in g:
+                cols = np.flatnonzero(present[r])
+                new_values[ii, cols] = values[r, cols]
+        NewGrid = pd.DataFrame(new_values, columns=samples)
+        NewGrid.insert(0, 'mz', new_mz)
+        self.MassGrid = NewGrid
+        self._mz_landmarks_ = sorted({old_to_new[r] for r in self._mz_landmarks_})
+        if getattr(self, 'satellite_tracks', None):
+            self.satellite_tracks = {name: {old_to_new[r]: ids for r, ids in d.items()}
+                                     for name, d in self.satellite_tracks.items()}
+        if getattr(self, '_ref_intensities', None) is not None:
+            merged = [0.0] * len(groups)
+            for r, v in enumerate(self._ref_intensities):
+                merged[old_to_new[r]] = max(merged[old_to_new[r]], v)
+            self._ref_intensities = merged
+        print("Merged close MassGrid rows with complementary samples: %d rows removed, %d remain." % (removed, len(groups)))
+        return removed
 
     def bin_track_mzs(self, tl, reference_id=None):
         """
@@ -359,6 +448,7 @@ class CompositeMap:
         self.max_ref_rtime = self.dict_scan_rtime[self.rt_length-1]
 
         self.MassGrid = None                        # will be pandas DataFrame, = MassGrid.MassGrid
+        self.satellite_tracks = {}                  # {sample name: {MassGrid row: [weak satellite track ids]}}
         self.FeatureTable = None
         self.FeatureList = []
 
@@ -447,6 +537,24 @@ class CompositeMap:
         print(f"Written to {outfile}.\n")
         return self.tic_groups
 
+    def get_sample_track(self, sample_name, list_mass_tracks, row, track_number):
+        """
+        Mass track of a sample for a MassGrid row: the mapped track (MassGrid cell, track_number),
+        with any weak satellite tracks of that row (self.satellite_tracks, from gradient m/z mapping)
+        merged in: intensities summed, MS/MS spectra combined. Returns the track dict unchanged
+        if there is no satellite. Used for composite mass tracks and feature quantification.
+        """
+        track = list_mass_tracks[int(track_number)]
+        satellites = self.satellite_tracks.get(sample_name, {}).get(row)
+        if not satellites:
+            return track
+        merged = dict(track)
+        merged['intensity'] = track['intensity'] + np.sum(
+            [list_mass_tracks[int(s)]['intensity'] for s in satellites], axis=0)
+        merged['ms2_spectra'] = list(track.get('ms2_spectra', [])) + [
+            sp for s in satellites for sp in list_mass_tracks[int(s)].get('ms2_spectra', [])]
+        return merged
+
     def get_reference_sample_instance(self, reference_sample_id):
         """
         Wraps the reference_sample into a SimpleSample instance, so that
@@ -503,7 +611,7 @@ class CompositeMap:
         Updates
         -------
         self._mz_landmarks_ :
-            landmark m/z values that match to 13C/12C and Na/H patterns
+            landmark m/z values that match to 13C/12C patterns
         self.MassGrid :
             DataFrame with reference sample as first entry. Use sample name as column identifiers.
 
@@ -524,9 +632,15 @@ class CompositeMap:
         else:
             print("Building Grid by Centroiding...")
             MG.build_grid_by_centroiding()
+        if self.experiment.parameters.get('merge_complementary_rows', True):
+            MG.merge_complementary_rows(self.experiment.parameters['mz_tolerance_ppm'])
 
         self.MassGrid = MG.MassGrid
         self._mz_landmarks_ = MG._mz_landmarks_
+        self.satellite_tracks = getattr(MG, 'satellite_tracks', {})
+        if self.satellite_tracks:
+            print("Weak satellite tracks joined to MassGrid rows: %d in %d samples." % (
+                sum(len(v) for d in self.satellite_tracks.values() for v in d.values()), len(self.satellite_tracks)))
 
     def mock_rentention_alignment(self):
         """
@@ -609,7 +723,7 @@ class CompositeMap:
                 for k in mzlist:
                     ref_index = self.MassGrid[SM.name][k]
                     if not pd.isna(ref_index): # ref_index can be NA
-                        _this_track = list_mass_tracks[int(ref_index)]
+                        _this_track = self.get_sample_track(SM.name, list_mass_tracks, k, ref_index)
                         _comp_dict[k] += remap_intensity_track(
                             _this_track['intensity'],
                             basetrack.copy(), SM.rt_cal_dict
@@ -714,7 +828,8 @@ class CompositeMap:
                 scan = SM.reverse_rt_cal_dict.get(F['apex'], F['apex']) if SM.reverse_rt_cal_dict else F['apex']
                 scan = min(max(int(round(scan)), 0), len(rtimes) - 1)
                 fList.append(nearest_peak_intensity(
-                    list_mass_tracks[int(track_number)]['intensity'], rtimes, rtimes[scan], window))
+                    self.get_sample_track(SM.name, list_mass_tracks, F['parent_masstrack_id'], track_number)['intensity'],
+                    rtimes, rtimes[scan], window))
             FeatureTable[SM.name] = fList
             total += np.array(fList, dtype=float)
         FeatureTable['peak_area'] = total.round()
@@ -942,6 +1057,74 @@ class CompositeMap:
                 print("Feature rtime out of bound on", peak['id_number'], (peak['apex'], peak['left_base'], peak['right_base']))
 
         self.generate_feature_table()
+        if self.experiment.parameters.get('merge_split_features', True):
+            self.merge_split_features()
+
+    def merge_split_features(self, min_intensity=1):
+        """
+        Merge features of one compound split over two close MassGrid rows.
+        Different samples can map the mass track of the same compound to two rows within
+        mz_tolerance_ppm (see MassGrid.merge_complementary_rows), giving two features with
+        complementary sample presence. Features are merged if they are on different rows within
+        mz_tolerance_ppm, each apex is within the other's peak boundaries, and no sample has
+        intensity > min_intensity in both. Features with real signal in the same sample are kept
+        apart, as distinct ions.
+
+        The feature of largest composite peak_area is kept, with its m/z, RT and peak shape metrics;
+        sample intensities are summed (filling in missing values), peak_area is summed.
+        Merged groups stay complementary, so more than two features can be merged.
+
+        Updates
+        -------
+        self.FeatureTable, self.FeatureList : merged features removed. Returns number of features removed.
+        """
+        T = self.FeatureTable
+        if T is None or len(T) < 2:
+            return 0
+        samples = [c for c in T.columns if c in set(self.list_sample_names)]
+        ppm = self.experiment.parameters['mz_tolerance_ppm']
+        values = T[samples].fillna(0).values.astype(float)
+        present = values > min_intensity
+        mz, rtime = T['mz'].values.astype(float), T['rtime'].values.astype(float)
+        left, right = T['rtime_left_base'].values.astype(float), T['rtime_right_base'].values.astype(float)
+        track = T['parent_masstrack_id'].values
+        area = T['peak_area'].values.astype(float)
+        by_mz = np.argsort(mz, kind='stable')
+        sorted_mz = mz[by_mz]
+
+        removed, merged_into = set(), {}
+        for ii in np.argsort(-area, kind='stable'):         # keepers by composite peak area
+            if ii in removed:
+                continue
+            group_present = present[ii].copy()
+            lo = np.searchsorted(sorted_mz, mz[ii] * (1 - ppm * 0.000001), side='right')
+            hi = np.searchsorted(sorted_mz, mz[ii] * (1 + ppm * 0.000001), side='left')
+            candidates = sorted((jj for jj in by_mz[lo:hi] if jj != ii and jj not in removed
+                                 and track[jj] != track[ii]
+                                 and left[jj] <= rtime[ii] <= right[jj] and left[ii] <= rtime[jj] <= right[ii]),
+                                key=lambda jj: -area[jj])
+            for jj in candidates:
+                if not (group_present & present[jj]).any():
+                    group_present |= present[jj]
+                    removed.add(jj)
+                    merged_into[jj] = ii
+        if not removed:
+            return 0
+        for jj, ii in merged_into.items():
+            values[ii] += values[jj]
+            area[ii] += area[jj]
+        keep = np.array([ii not in removed for ii in range(len(T))])
+        T = T.copy()
+        T[samples] = values
+        T['peak_area'] = area
+        self.FeatureTable = T[keep].reset_index(drop=True)
+        kept_ids = set(self.FeatureTable['id_number'])
+        new_area = dict(zip(self.FeatureTable['id_number'], self.FeatureTable['peak_area']))
+        self.FeatureList = [dict(F, peak_area=new_area[F['id_number']])
+                            for F in self.FeatureList if F['id_number'] in kept_ids]
+        print("Merged features split over close MassGrid rows: %d features removed, %d remain." % (
+            len(removed), len(self.FeatureTable)))
+        return len(removed)
 
 
     def get_peak_area_sum(self, track_intensity, left_base, right_base):
@@ -1044,7 +1227,8 @@ class CompositeMap:
             for peak in self.FeatureList:
                 track_number = self.MassGrid[sample.name][peak['parent_masstrack_id']]
                 if not pd.isna(track_number):
-                    mass_track = list_mass_tracks[int(track_number)]
+                    mass_track = self.get_sample_track(sample.name, list_mass_tracks,
+                                                       peak['parent_masstrack_id'], track_number)
                     # left_base = None
                     # right_base = None
                     peak_area = max(mass_track['intensity'])
@@ -1097,7 +1281,8 @@ class CompositeMap:
         for peak in self.FeatureList:
             track_number = self.MassGrid[sample.name][peak['parent_masstrack_id']]
             if not pd.isna(track_number):
-                mass_track = list_mass_tracks[int(track_number)]
+                mass_track = self.get_sample_track(sample.name, list_mass_tracks,
+                                                   peak['parent_masstrack_id'], track_number)
                 left_base = sample.reverse_rt_cal_dict.get(peak['left_base'], peak['left_base'])
                 right_base = sample.reverse_rt_cal_dict.get(peak['right_base'], peak['right_base'])
                 peak_area = peak_area_function(mass_track['intensity'], left_base, right_base)

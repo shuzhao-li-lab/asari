@@ -61,6 +61,8 @@ PARAMETERS = {
                                         # Samples with fewer selected peaks are dropped out.
     'max_retention_shift': None,        # landmark peak pairs with a scan number delta greater than this are not used for RT calibration
     'num_lowess_iterations': 3,         # number of lowess iterations to perform for RT calibration, higher values take longer but less sensitive to outliers
+    'merge_split_features': True,       # merge features split over close MassGrid rows, complementary samples
+    'merge_complementary_rows': True,   # merge close MassGrid rows (within mz_tolerance_ppm) with no shared sample
     'project_sample_number_small': 10,  # Number of samples dictates workflow, default 10
 
     # for GC annotation

@@ -317,9 +317,10 @@ def complete_mass_paired_mapping(list1, list2, std_ppm=5):
             staged =  mapped[ii]
 
     mapped = [(x[0], x[2]) for x in mapped2]
-    # Now deal with singletons
-    list1_unmapped = [x for x in range(len(list1)) if x not in [y[0] for y in mapped]]
-    list2_unmapped = [x for x in range(len(list2)) if x not in [y[1] for y in mapped]]
+    # Now deal with singletons (sets: list lookups here were quadratic for large lists)
+    mapped1, mapped2 = {y[0] for y in mapped}, {y[1] for y in mapped}
+    list1_unmapped = [x for x in range(len(list1)) if x not in mapped1]
+    list2_unmapped = [x for x in range(len(list2)) if x not in mapped2]
     return mapped, list1_unmapped, list2_unmapped
 
 
@@ -556,10 +557,14 @@ def landmark_guided_mapping(REF_reference_mzlist, REF_landmarks,
 
     mapped, ratio_deltas = mass_paired_mapping(anchors_1, anchors_2, std_ppm)
     # check number of mapped, to avoid forcing outlier sample into mass correction
-    if len(mapped) > 0.2*_N1:
+    if len(mapped) > 0.2*_N1:       # should use len(anchors_1). REF_reference_mzlist can be too big to render this useless.
         _r = np.mean(ratio_deltas)
         if abs(_r) > correction_tolerance_ppm*0.000001:          # do m/z correction
             SM_mzlist = [x/(1+_r) for x in SM_mzlist]
+            print(
+                f"The m/z match shows a systematic difference greater that {correction_tolerance_ppm} ppm; \
+                    recalibration applied."
+            )
             # rerun after mz correction
             anchors_2 = [SM_mzlist[x] for x in SM_landmarks]
             mapped, ratio_deltas = mass_paired_mapping(anchors_1, anchors_2, std_ppm)
@@ -567,10 +572,9 @@ def landmark_guided_mapping(REF_reference_mzlist, REF_landmarks,
     # convert back to index numbers in mzlists
     mapped = [( REF_landmarks[x[0]], SM_landmarks[x[1]] ) for x in mapped]
     # move onto remaining ions
-    indices_remaining1 = [ii for ii in range(len(REF_reference_mzlist))
-                          if ii not in [x[0] for x in mapped]]
-    indices_remaining2 = [ii for ii in range(len(SM_mzlist))
-                          if ii not in [x[1] for x in mapped]]
+    _mapped1, _mapped2 = {x[0] for x in mapped}, {x[1] for x in mapped}
+    indices_remaining1 = [ii for ii in range(len(REF_reference_mzlist)) if ii not in _mapped1]
+    indices_remaining2 = [ii for ii in range(len(SM_mzlist)) if ii not in _mapped2]
     mapped2, list1_unmapped, list2_unmapped = complete_mass_paired_mapping(
             [REF_reference_mzlist[ii] for ii in indices_remaining1],
             [SM_mzlist[ii] for ii in indices_remaining2],
@@ -594,6 +598,192 @@ def landmark_guided_mapping(REF_reference_mzlist, REF_landmarks,
     new_reference_map2 = [_d2[x] for x in range(len(new_reference_mzlist))]
 
     return new_reference_mzlist, new_reference_map2, REF_landmarks, _r
+
+
+def intensity_priority_mapping(mzlist1, intensities1, mzlist2, intensities2, std_ppm=5):
+    """
+    One-to-one mapping of m/z values within std_ppm, preferring stronger tracks over closer m/z.
+    All pairs within std_ppm are candidates; they are assigned greedily, the strongest track
+    of list2 first, to the strongest unassigned track of list1 within std_ppm (ties by closer m/z).
+    Not used now: tested within tiers of `landmark_guided_gradient_mapping`, it was less accurate
+    than closest m/z (`complete_mass_paired_mapping`) on synthetic data, and no better on real data.
+
+    Parameters
+    ----------
+    mzlist1, mzlist2 : list or array of m/z values.
+    intensities1, intensities2 : intensities co-indexed with the m/z lists.
+    std_ppm : float, optional, default: 5
+
+    Returns
+    -------
+    list of mapped index pairs [(index in list1, index in list2), ...].
+    """
+    mz1, mz2 = np.asarray(mzlist1, dtype=float), np.asarray(mzlist2, dtype=float)
+    if not len(mz1) or not len(mz2):
+        return []
+    int1, int2 = np.asarray(intensities1, dtype=float), np.asarray(intensities2, dtype=float)
+    order1 = np.argsort(mz1, kind='stable')
+    s1 = mz1[order1]
+    tol = mz2 * std_ppm * 0.000001
+    lo = np.searchsorted(s1, mz2 - tol, side='right')
+    hi = np.searchsorted(s1, mz2 + tol, side='left')
+    counts = np.maximum(hi - lo, 0)
+    if not counts.sum():
+        return []
+    j2 = np.repeat(np.arange(len(mz2)), counts)
+    j1 = order1[np.concatenate([np.arange(a, b) for a, b in zip(lo, hi) if b > a])]
+    dist = np.abs(mz1[j1] - mz2[j2])
+    priority = np.lexsort((dist, -int1[j1], -int2[j2]))    # strongest list2, then strongest list1, then closest
+    used1, used2 = np.zeros(len(mz1), bool), np.zeros(len(mz2), bool)
+    mapped = []
+    for k in priority:
+        a, b = j1[k], j2[k]
+        if not used1[a] and not used2[b]:
+            used1[a] = used2[b] = True
+            mapped.append((int(a), int(b)))
+    return mapped
+
+
+def landmark_guided_gradient_mapping(REF_reference_mzlist, REF_landmarks, REF_intensities,
+                                     SM_mzlist, SM_landmarks, SM_intensities,
+                                     std_ppm=5,
+                                     correction_tolerance_ppm=1,
+                                     gradient_step=5000,
+                                     satellite_ratio=0.1
+                                     ):
+    """
+    Extended method of `landmark_guided_mapping`, using intensity information of mass tracks
+    to prioritize high intensity tracks in m/z alignment (i.e. mapping).
+    Datasets can have 10K to 50K+ mass tracks per sample, many of low intensity and dense in m/z.
+    High intensity tracks are more important and have more accurate m/z values, thus mapped first.
+
+    1. Landmarks (13C/12C anchor pairs) are mapped first, with m/z correction of SM_mzlist
+       if the mean shift exceeds correction_tolerance_ppm, as in `landmark_guided_mapping`.
+    2. Remaining tracks on each side are ranked by intensity (track max height) and mapped
+       in a gradient of tiers: the top gradient_step tracks of each side, then the top
+       2 * gradient_step, etc. Tracks unmapped in a tier stay as candidates in the next tier,
+       so that a high intensity track can still match a lower ranked one on the other side,
+       but only after the higher ranked candidates had their chance.
+       Within a tier, `complete_mass_paired_mapping` keeps the closest m/z: matching tracks differ
+       by < 1 ppm but vary several-fold in intensity between samples, so intensity is used for
+       the order of tiers, not to choose between candidates (tested, `intensity_priority_mapping`).
+    3. Weak satellites: a sample track left unmapped, within std_ppm of a reference entry already
+       mapped to a sample track at least 1/satellite_ratio more intense, is taken as a satellite
+       of that mapped track (e.g. shoulder or centroiding artifact of the same ion), not a new entry.
+       Satellites are returned separately; their intensities are added to the mapped track
+       in composite mass tracks and feature quantification (see CompositeMap.get_sample_track).
+       Tracks of comparable intensity stay separate, as new entries.
+
+    Parameters
+    ----------
+    REF_reference_mzlist : list
+        m/z values of the reference (MassGrid rows).
+    REF_landmarks : list
+        landmark indexes in REF_reference_mzlist.
+    REF_intensities : list or array
+        intensity per REF_reference_mzlist entry, e.g. max track height in samples added so far.
+    SM_mzlist : list
+        m/z values of the sample mass tracks.
+    SM_landmarks : list
+        landmark indexes in SM_mzlist.
+    SM_intensities : list or array
+        max height of each sample mass track, co-indexed with SM_mzlist.
+    std_ppm : float, optional, default: 5
+        the assumed mass resolution in ppm.
+    correction_tolerance_ppm : float, optional, default: 1
+        a mass correction is applied if the mass shift is above this value.
+    gradient_step : int, optional, default: 5000
+        number of tracks added per tier, by intensity rank.
+    satellite_ratio : float, optional, default: 0.1
+        max intensity ratio of a satellite to the mapped sample track; 0 to disable satellites.
+
+    Returns
+    -------
+    new_reference_mzlist :
+        combined list of all unique m/z values, in the order of REF_reference_mzlist
+        (mapped values updated as mean of the two lists), followed by unmapped SM values.
+    new_reference_map2 :
+        index in SM_mzlist mapped to each entry of new_reference_mzlist (None if not mapped).
+    REF_landmarks :
+        updated landmark indexes, including SM landmarks added as new entries.
+    _r :
+        correction ratio on SM_mzlist (None if not computed).
+    new_reference_intensities :
+        intensity per entry of new_reference_mzlist: max of the mapped pair, or SM intensity for new entries.
+    satellites :
+        {reference index: [satellite indexes in SM_mzlist]}, weak sample tracks joined to a mapped entry.
+    """
+    _N1 = len(REF_reference_mzlist)
+    _r = None
+    # first align to landmark mz values
+    anchors_1 = [REF_reference_mzlist[x] for x in REF_landmarks]
+    anchors_2 = [SM_mzlist[x] for x in SM_landmarks]
+    mapped, ratio_deltas = mass_paired_mapping(anchors_1, anchors_2, std_ppm)
+    # enough landmarks matched (min 10) to estimate a systematic shift, not forcing an outlier sample
+    if len(mapped) > max(0.2 * len(anchors_1), 10):
+        _r = float(np.mean(ratio_deltas))
+        if abs(_r) > correction_tolerance_ppm * 0.000001:          # do m/z correction
+            SM_mzlist = [x/(1+_r) for x in SM_mzlist]
+            print(f"    m/z shift of {_r*1e6:.2f} ppm to reference is above {correction_tolerance_ppm} ppm; "
+                  "recalibration applied.")
+            anchors_2 = [SM_mzlist[x] for x in SM_landmarks]
+            mapped, ratio_deltas = mass_paired_mapping(anchors_1, anchors_2, std_ppm)
+    mapped_pairs = [(REF_landmarks[x[0]], SM_landmarks[x[1]]) for x in mapped]
+    done1, done2 = {x[0] for x in mapped_pairs}, {x[1] for x in mapped_pairs}
+
+    # gradient of intensity tiers, high to low
+    rank1 = np.argsort(-np.asarray(REF_intensities, dtype=float), kind='stable')
+    rank2 = np.argsort(-np.asarray(SM_intensities, dtype=float), kind='stable')
+    for upto in range(gradient_step, max(len(rank1), len(rank2)) + gradient_step, gradient_step):
+        cand1 = [int(ii) for ii in rank1[:upto] if ii not in done1]
+        cand2 = [int(jj) for jj in rank2[:upto] if jj not in done2]
+        if not cand1 or not cand2:
+            continue
+        tier_mapped, _, _ = complete_mass_paired_mapping(
+            [REF_reference_mzlist[ii] for ii in cand1], [SM_mzlist[jj] for jj in cand2], std_ppm)
+        for a, b in tier_mapped:
+            mapped_pairs.append((cand1[a], cand2[b]))
+            done1.add(cand1[a])
+            done2.add(cand2[b])
+
+    # weak satellites of mapped pairs, among unmapped sample tracks
+    satellites = {}
+    unmapped2 = [jj for jj in range(len(SM_mzlist)) if jj not in done2]
+    if satellite_ratio and mapped_pairs and unmapped2:
+        pairs_by_mz = sorted(mapped_pairs, key=lambda p: REF_reference_mzlist[p[0]])
+        ref_mz = np.array([REF_reference_mzlist[p[0]] for p in pairs_by_mz])
+        for jj in unmapped2:
+            mz = SM_mzlist[jj]
+            k = int(np.searchsorted(ref_mz, mz))
+            near = [i for i in (k - 1, k) if 0 <= i < len(ref_mz)]
+            i = min(near, key=lambda i: abs(ref_mz[i] - mz))
+            if abs(ref_mz[i] - mz) < mz * std_ppm * 0.000001:
+                ref_ii, partner = pairs_by_mz[i]
+                if SM_intensities[jj] < satellite_ratio * SM_intensities[partner]:
+                    satellites.setdefault(ref_ii, []).append(jj)
+                    done2.add(jj)
+
+    print("    mapped pairs = %d / %d, satellites = %d " %(
+        len(mapped_pairs), len(SM_mzlist), sum(len(v) for v in satellites.values())))
+    new_reference_mzlist = list(REF_reference_mzlist)
+    new_reference_intensities = [float(x) for x in REF_intensities]
+    _d2 = {}
+    for p in mapped_pairs:
+        _d2[p[0]] = p[1]
+        new_reference_mzlist[p[0]] = 0.5*( REF_reference_mzlist[p[0]] + SM_mzlist[p[1]] )
+        new_reference_intensities[p[0]] = max(new_reference_intensities[p[0]], float(SM_intensities[p[1]]))
+    list2_unmapped = [jj for jj in range(len(SM_mzlist)) if jj not in done2]
+    SM_landmarks_set = set(SM_landmarks)
+    REF_landmarks = list(REF_landmarks)
+    for ii, jj in enumerate(list2_unmapped):
+        _d2[_N1 + ii] = jj
+        if jj in SM_landmarks_set:
+            REF_landmarks.append(_N1 + ii)
+    new_reference_mzlist += [SM_mzlist[jj] for jj in list2_unmapped]
+    new_reference_intensities += [float(SM_intensities[jj]) for jj in list2_unmapped]
+    new_reference_map2 = [_d2.get(x) for x in range(len(new_reference_mzlist))]
+
+    return new_reference_mzlist, new_reference_map2, REF_landmarks, _r, new_reference_intensities, satellites
 
 
 def landmark_guided_dict_mapping(REF_reference_mzdict, REF_landmarks,
