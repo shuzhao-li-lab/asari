@@ -136,15 +136,27 @@ class MassGrid:
         build_grid_sample_wise
         """
         all = []
+        intensities = []
         for ii in range(self._number_of_samples_):
             sid = self.experiment.valid_sample_ids[ii]
             for jj in self.experiment.sample_registry[sid]['track_mzs']:
                 all.append(
                     (jj[0], jj[1], ii)      # m/z, masstrack_id, sample_index
                 )
-        all.sort()
+            intensities.append(self.experiment.sample_registry[sid].get('track_max_intensity'))
 
-        all_bins = self.bin_track_mzs(all, self.experiment.reference_sample_id)
+        if not any(x is None for x in intensities):      # note `all` is a list here
+            # rank of each track by max height within its sample, co-indexed with all
+            ranks = []
+            for x in intensities:
+                r = np.empty(len(x), dtype=int)
+                r[np.argsort(-np.asarray(x, dtype=float), kind='stable')] = np.arange(len(x))
+                ranks.append(r)
+            ranked = [(t[0], t[1], t[2], int(ranks[t[2]][t[1]])) for t in all]
+            all_bins = self.bin_track_mzs_gradient(ranked)
+        else:
+            all.sort()
+            all_bins = self.bin_track_mzs(all, self.experiment.reference_sample_id)
 
         self.MassGrid = pd.DataFrame(
             np.full((len(all_bins), self._number_of_samples_), None),
@@ -344,6 +356,88 @@ class MassGrid:
             self._ref_intensities = merged
         print("Merged close MassGrid rows with complementary samples: %d rows removed, %d remain." % (removed, len(groups)))
         return removed
+
+    def bin_track_mzs_gradient(self, tracks, gradient_step=5000):
+        """
+        Bin track m/z values of all samples into MassGrid rows by intensity gradient,
+        so that stronger tracks establish the bins and their consensus m/z.
+
+        Tracks are tiered by intensity rank within their own sample (rank // gradient_step).
+        Tier 0 tracks are binned by `bin_track_mzs`, consensus m/z as median of the bin.
+        Each bin holds at most one track per sample: extra tracks of a sample (farther from the
+        bin m/z) are deferred to the next tier. In each following tier, a track joins the nearest
+        existing bin within mz_tolerance_ppm where its sample is not present yet (closest track
+        first); joining does not change the bin m/z. Tracks that do not join are binned among
+        themselves as new bins.
+
+        Parameters
+        ----------
+        tracks : list of (m/z, masstrack_id, sample_index, rank in sample by track max intensity).
+        gradient_step : int, optional, default: 5000. Number of tracks per sample per tier.
+
+        Returns
+        -------
+        list of bins as in `bin_track_mzs`: [(consensus m/z, [(m/z, masstrack_id, sample_index), ...]), ...]
+        """
+        tol = 0.000001 * self.experiment.parameters['mz_tolerance_ppm']
+        n_tiers = max(t[3] for t in tracks) // gradient_step + 1 if tracks else 0
+        tiers = [[] for _ in range(n_tiers)]
+        for t in tracks:
+            tiers[t[3] // gradient_step].append(t[:3])
+
+        bin_mz, bin_members, bin_samples = [], [], []
+
+        def add_new_bins(new_tracks):
+            """Bin tracks among themselves; one track per sample per bin, extra tracks returned."""
+            if not new_tracks:
+                return []
+            deferred = []
+            for mz, members in self.bin_track_mzs(sorted(new_tracks)):
+                closest = {}
+                for m in sorted(members, key=lambda x: abs(x[0] - mz)):
+                    if m[2] in closest:
+                        deferred.append(m)
+                    else:
+                        closest[m[2]] = m
+                bin_mz.append(mz)
+                bin_members.append(list(closest.values()))
+                bin_samples.append(set(closest))
+            return deferred
+
+        def join_bins(new_tracks):
+            """Join tracks to nearest existing bins without sample conflict; return the rest."""
+            if not bin_mz or not new_tracks:
+                return list(new_tracks)
+            order = np.argsort(bin_mz)
+            sorted_mz = np.asarray(bin_mz)[order]
+            candidates = []
+            for t in new_tracks:
+                k = int(np.searchsorted(sorted_mz, t[0]))
+                for i in (k - 1, k):
+                    if 0 <= i < len(sorted_mz) and abs(sorted_mz[i] - t[0]) < t[0] * tol:
+                        candidates.append((abs(sorted_mz[i] - t[0]), int(order[i]), t))
+            candidates.sort(key=lambda x: x[0])
+            joined = set()
+            for _, b, t in candidates:
+                if id(t) in joined or t[2] in bin_samples[b]:
+                    continue
+                bin_members[b].append(t)
+                bin_samples[b].add(t[2])
+                joined.add(id(t))
+            return [t for t in new_tracks if id(t) not in joined]
+
+        deferred = []
+        for tier in tiers:
+            remaining = join_bins(tier + deferred)
+            deferred = add_new_bins(remaining)
+        for _ in range(10):                     # extra tracks of a sample in a bin, until all placed
+            if not deferred:
+                break
+            deferred = add_new_bins(join_bins(deferred))
+        for t in deferred:                      # unlikely: as single-track bins
+            bin_mz.append(t[0])
+            bin_members.append([t])
+        return list(zip(bin_mz, bin_members))
 
     def bin_track_mzs(self, tl, reference_id=None):
         """
