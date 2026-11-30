@@ -39,6 +39,11 @@ class TestGradientMapping(unittest.TestCase):
         pb = {(r, x) for r, x in enumerate(b[1]) if x is not None and r < len(ref)}
         self.assertGreater(len(pa & pb) / len(pa), 0.995)
 
+    def test_auto_gradient_step(self):
+        from asari.mass_functions import auto_gradient_step
+        self.assertEqual([auto_gradient_step(n) for n in (0, 2500, 5000, 7500, 25000, 200000)],
+                         [500, 500, 1000, 1500, 5000, 5000])
+
     def test_intensity_priority_mapping(self):
         from asari.mass_functions import intensity_priority_mapping
         # one ref row, two sample tracks within 5 ppm: stronger wins although farther

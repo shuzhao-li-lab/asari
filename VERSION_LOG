@@ -1,3 +1,23 @@
+v2.1.1 -> v2.1.3
+    m/z alignment (MassGrid) by intensity gradient, for datasets of 10K-50K+ mass tracks per sample:
+        track_max_intensity (max height per track) recorded in sample registry.
+        build_grid_sample_wise: landmark_guided_gradient_mapping maps tracks from high to low intensity
+            in tiers (closest m/z within a tier); weak satellite tracks (< 10% of the mapped track, within
+            mz_tolerance_ppm) join a mapped row, merged in composite tracks and quantification
+            (CompositeMap.get_sample_track).
+        build_grid_by_centroiding: strong tracks establish bins and their consensus m/z, weaker tracks join
+            later without sample conflict; one track per sample per bin (old binning could overwrite
+            a second track of a sample in a bin, e.g. 2.4K tracks in a 47-sample dataset).
+        MassGrid.merge_complementary_rows and CompositeMap.merge_split_features merge rows/features of one
+            compound split over close rows (parameters merge_complementary_rows, merge_split_features).
+        Tier size (gradient_step) is 20% of tracks per sample, within [500, 5000] (auto_gradient_step),
+            intended for dense datasets (50K-200K features); small effect on typical datasets.
+        Set-based lookups in complete_mass_paired_mapping and landmark_guided_mapping (were quadratic).
+        Mass correction in sample-wise mapping checked against the number of landmarks (min 10 matched).
+        Feature tables change: more features from recovered tracks, fewer split features.
+    CompositeMap.tic_clustering: groups samples by TIC shape and level (e.g. blanks, a different method),
+        reported in tic_clustering.tsv, not yet used in processing; TIC per scan in sample registry.
+
 v2.1.0 -> v2.1.1
     GC reverse search is reproducible: matched features kept in order found instead of set order, which
         varied between runs (Python str hash randomization) and changed quant_ion and some annotations.

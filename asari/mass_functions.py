@@ -600,6 +600,16 @@ def landmark_guided_mapping(REF_reference_mzlist, REF_landmarks,
     return new_reference_mzlist, new_reference_map2, REF_landmarks, _r
 
 
+def auto_gradient_step(n_tracks, fraction=0.2, min_step=500, max_step=5000):
+    """
+    Number of tracks per intensity tier in gradient m/z alignment: fraction of the number of tracks
+    (per sample), within [min_step, max_step]. E.g. 1000 for 5K tracks, 5000 (cap) for 25K tracks and above.
+    In tests, about 20% of the tracks per tier gave the best mapping; the cap keeps tiers fine for
+    dense datasets (50K-200K features), which the gradient is intended for.
+    """
+    return int(min(max_step, max(min_step, fraction * n_tracks)))
+
+
 def intensity_priority_mapping(mzlist1, intensities1, mzlist2, intensities2, std_ppm=5):
     """
     One-to-one mapping of m/z values within std_ppm, preferring stronger tracks over closer m/z.
@@ -648,7 +658,7 @@ def landmark_guided_gradient_mapping(REF_reference_mzlist, REF_landmarks, REF_in
                                      SM_mzlist, SM_landmarks, SM_intensities,
                                      std_ppm=5,
                                      correction_tolerance_ppm=1,
-                                     gradient_step=5000,
+                                     gradient_step=None,
                                      satellite_ratio=0.1
                                      ):
     """
@@ -692,8 +702,9 @@ def landmark_guided_gradient_mapping(REF_reference_mzlist, REF_landmarks, REF_in
         the assumed mass resolution in ppm.
     correction_tolerance_ppm : float, optional, default: 1
         a mass correction is applied if the mass shift is above this value.
-    gradient_step : int, optional, default: 5000
-        number of tracks added per tier, by intensity rank.
+    gradient_step : int, optional, default: None
+        number of tracks added per tier, by intensity rank;
+        None for auto_gradient_step(len(SM_mzlist)), i.e. 20% of sample tracks within [500, 5000].
     satellite_ratio : float, optional, default: 0.1
         max intensity ratio of a satellite to the mapped sample track; 0 to disable satellites.
 
@@ -732,6 +743,8 @@ def landmark_guided_gradient_mapping(REF_reference_mzlist, REF_landmarks, REF_in
     done1, done2 = {x[0] for x in mapped_pairs}, {x[1] for x in mapped_pairs}
 
     # gradient of intensity tiers, high to low
+    if not gradient_step:
+        gradient_step = auto_gradient_step(len(SM_mzlist))
     rank1 = np.argsort(-np.asarray(REF_intensities, dtype=float), kind='stable')
     rank2 = np.argsort(-np.asarray(SM_intensities, dtype=float), kind='stable')
     for upto in range(gradient_step, max(len(rank1), len(rank2)) + gradient_step, gradient_step):

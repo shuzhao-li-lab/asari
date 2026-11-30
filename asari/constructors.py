@@ -18,6 +18,7 @@ from .mass_functions import (flatten_tuplelist,
                             landmark_guided_mapping,
                             calculate_selectivity,
                             landmark_guided_gradient_mapping,
+                            auto_gradient_step,
                             nn_cluster_by_mz_seeds)
 from .chromatograms import (INTENSITY_DATA_TYPE,
                             rt_lowess_calibration_debug,
@@ -357,7 +358,7 @@ class MassGrid:
         print("Merged close MassGrid rows with complementary samples: %d rows removed, %d remain." % (removed, len(groups)))
         return removed
 
-    def bin_track_mzs_gradient(self, tracks, gradient_step=5000):
+    def bin_track_mzs_gradient(self, tracks, gradient_step=None):
         """
         Bin track m/z values of all samples into MassGrid rows by intensity gradient,
         so that stronger tracks establish the bins and their consensus m/z.
@@ -373,13 +374,17 @@ class MassGrid:
         Parameters
         ----------
         tracks : list of (m/z, masstrack_id, sample_index, rank in sample by track max intensity).
-        gradient_step : int, optional, default: 5000. Number of tracks per sample per tier.
+        gradient_step : int, optional, default: None. Number of tracks per sample per tier;
+            None for auto_gradient_step of the median number of tracks per sample (20%, within [500, 5000]).
 
         Returns
         -------
         list of bins as in `bin_track_mzs`: [(consensus m/z, [(m/z, masstrack_id, sample_index), ...]), ...]
         """
         tol = 0.000001 * self.experiment.parameters['mz_tolerance_ppm']
+        if not gradient_step:
+            counts = np.bincount([t[2] for t in tracks]) if tracks else np.array([0])
+            gradient_step = auto_gradient_step(np.median(counts[counts > 0]) if counts.any() else 0)
         n_tiers = max(t[3] for t in tracks) // gradient_step + 1 if tracks else 0
         tiers = [[] for _ in range(n_tiers)]
         for t in tracks:
