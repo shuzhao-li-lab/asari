@@ -63,6 +63,7 @@ PARAMETERS = {
                                         # Samples with fewer selected peaks are dropped out.
     'max_retention_shift': None,        # landmark peak pairs with a scan number delta greater than this are not used for RT calibration
     'num_lowess_iterations': 3,         # number of lowess iterations to perform for RT calibration, higher values take longer but less sensitive to outliers
+    'process_by_groups': False,         # process sample groups by TIC (e.g. blanks) separately, then join
     'merge_split_features': True,       # merge features split over close MassGrid rows, complementary samples
     'merge_complementary_rows': True,   # merge close MassGrid rows (within mz_tolerance_ppm) with no shared sample
     'project_sample_number_small': 10,  # Number of samples dictates workflow, default 10
@@ -105,7 +106,8 @@ PARAMETERS = {
     'json_empricalCompounds': "_empCpd_json.json",
 
     # dashboard parameters
-    'join_algorithm': 'composite_table_merge',  # `join`: composite_table_merge (feature tables) or annotation_combine (GC or LC annotations)
+    'join_on_rt_failure': 'stop',       # `join` composite_table_merge: 'stop' or 'skip' tables failing RT alignment
+    'join_algorithm': 'composite_table_merge',  # `join`: composite_table_merge or rtmz (feature tables), annotation_combine (GC or LC annotations)
     'combine_inchikey_block': 1,         # annotation_combine: InChIKey blocks to match compounds (1 = skeleton, 3 = full key)
     'vizualization_max_samples': 20,
     #

@@ -22,21 +22,28 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 
 from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
+from .chromatograms import filter_rt_landmark_pairs
 from .mass_functions import (flatten_tuplelist,
                              landmark_guided_gradient_mapping,
                              check_close_mzs)
 from .experiment import ext_Experiment
 from .constructors import (CompositeMap, MassGrid)
 from .tools.file_io import read_features_from_asari_table
+from .utils import NpEncoder
 
 
-def join_tables(file_list_paths, parameters):
+def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='stop'):
     """
     This joins data from multiple feature tables using the same LC/GC-MS method.
     Batch correction of intensities should be performed after joining.
 
     file_list_paths : a text file containing list of paths, one per line
     parameters : dict, containing parameters as typical Asari processing
+    keep_order : if True, the first table is the reference; else the table of most features.
+    on_rt_failure : 'stop' (raise ValueError) or 'skip' when RT alignment of a table to the reference fails
+        (fewer than peak_number_rt_calibration landmark features); 'skip' leaves the table out of the join
+        and continues with the others (listed in skipped_tables.tsv).
+    Returns (output directory, list of skipped tables as (path, reason)).
 
     Treat each table as a virtual "sample".
     Build a 'MassGrid' first by aligning masstracks btw tables;
@@ -74,8 +81,15 @@ def join_tables(file_list_paths, parameters):
     # Scan numbers are not recorded in the feature tables.
     # We use arbituary number max_scan_number here to mock raw data processing.
     max_scan_number = 10000         # mock number
-    tables = [read_table_to_json(table) for table in verify_path_list(file_list_paths)]
-    tables.sort(key=lambda x: x['number_features'], reverse=True)
+    paths = verify_path_list(file_list_paths)
+    for path in paths:
+        header = open(path).readline().rstrip('\n').split('\t')
+        if 'RI' in header:
+            raise ValueError(f"{path} has an RI column (GC-MS with --kovats), not supported by composite_table_merge. "
+                             "GC-MS tables with RI can be joined by --join_algorithm rtmz.")
+    tables = [read_table_to_json(table) for table in paths]
+    if not keep_order:
+        tables.sort(key=lambda x: x['number_features'], reverse=True)
     for ii, table in enumerate(tables):
         anchor_mz_pairs = find_mzdiff_pairs_from_masstracks(
             table['sample_data']['list_mass_tracks'],
@@ -159,6 +173,7 @@ def join_tables(file_list_paths, parameters):
     reference_landmark_peaks = collect_rt_calibration_features(
         tables[0]['sample_data']['list_features'], min_area=MIN_PEAK_AREA, min_snr=10
     )           # MassGrid iloc can be looked up in reverse_ref_dict
+    skipped = []                    # tables failing RT alignment, with on_rt_failure='skip'
     for table in tables[1:]:
         mass_grid_values = MG.MassGrid[table['name']].values        # contains NA
         candidate_landmark_peaks = collect_rt_calibration_features(
@@ -173,6 +188,20 @@ def join_tables(file_list_paths, parameters):
                 if ii in track_to_feature:
                     ref_features.append(feat)
                     work_features.append(track_to_feature[ii])
+        keep = filter_rt_landmark_pairs([f['rtime'] for f in work_features], [f['rtime'] for f in ref_features])
+        ref_features = [ref_features[ii] for ii in keep]
+        work_features = [work_features[ii] for ii in keep]
+        min_landmarks = parameters.get('peak_number_rt_calibration', 20)
+        short_name = os.path.join(os.path.basename(os.path.dirname(table['input_file'])), os.path.basename(table['input_file']))
+        print(f"    RT alignment of {short_name}: {len(ref_features)} landmark features.")
+        if len(ref_features) < min_landmarks:
+            reason = (f"RT alignment failed for {short_name}: {len(ref_features)} landmark features "
+                      f"matched to the reference table, fewer than {min_landmarks} (peak_number_rt_calibration).")
+            if on_rt_failure != 'skip':
+                raise ValueError(reason)
+            print(f"    ~warning~ {reason} Table left out of the join.")
+            skipped.append((table['input_file'], reason))
+            continue
         smoothed = lowess(
             [f['rtime'] for f in ref_features], [f['rtime'] for f in work_features], frac=0.2, it=2
         )
@@ -182,6 +211,15 @@ def join_tables(file_list_paths, parameters):
         for ii, feat in enumerate(table['sample_data']['list_features']):
             feat['rtime'] = new_rt_values[ii]
 
+    if skipped:
+        skipped_paths = {path for path, _ in skipped}
+        tables = [t for t in tables if t['input_file'] not in skipped_paths]
+        grid = MG.MassGrid.drop(columns=[p for p in skipped_paths if p in MG.MassGrid.columns])
+        # rows only from skipped tables are removed, as their m/z would still take part in merging close tracks;
+        # row positions are used below, thus re-indexed
+        table_cols = [t['name'] for t in tables]
+        MG.MassGrid = grid[grid[table_cols].notna().any(axis=1)].reset_index(drop=True)
+        pd.DataFrame(skipped, columns=['table', 'reason']).to_csv(os.path.join(outdir, 'skipped_tables.tsv'), sep='\t', index=False)
     #
     master_track2features = {}      # 2-level dict: {table_name: {parent_masstrack_id: [features]}}
     for table in tables:
@@ -312,6 +350,26 @@ def join_tables(file_list_paths, parameters):
 
     with open(os.path.join(outdir, 'failed_features.log'), 'w') as O:
         O.write('\n'.join([str(f) for f in empty_features]))
+    if skipped:
+        print(f"\n{len(skipped)} table(s) left out of the join for failed RT alignment, see skipped_tables.tsv; "
+              "they can be joined by brute force with --join_algorithm rtmz.")
+    return outdir, skipped
+
+
+def join_result_to_feature_table(join_result_file, outfile):
+    """
+    Convert asari_join_result.tsv of composite_table_merge to the asari Feature_table.tsv format:
+    id -> id_number; peak_area as the sum of sample values (in place of height); detection_counts recounted.
+    """
+    df = pd.read_csv(join_result_file, sep='\t')
+    samples = list(df.columns[11:])
+    df[samples] = df[samples].fillna(0).round().astype(np.int64)
+    df = df.rename(columns={'id': 'id_number'})
+    df['peak_area'] = df[samples].sum(axis=1)
+    df['detection_counts'] = (df[samples] > 1).sum(axis=1)
+    df = df[FEATURE_META_COLUMNS + samples]
+    df.to_csv(outfile, sep='\t', index=False)
+    return df
 
 
 def join_split_features(list_str_intensities):
@@ -547,21 +605,196 @@ def read_table_to_json(feature_table_file):
 
 
 # -----------------------------------------------------------------------------
+# join_algorithm rtmz: match features by m/z and rtime (or RI)
+# -----------------------------------------------------------------------------
+
+FEATURE_META_COLUMNS = ['id_number', 'mz', 'rtime', 'rtime_left_base', 'rtime_right_base', 'parent_masstrack_id',
+                        'peak_area', 'cSelectivity', 'goodness_fitting', 'snr', 'detection_counts']
+
+
+def read_feature_table(path):
+    """Read an asari Feature_table.tsv; returns (DataFrame, sample columns). An RI column (GC) is not a sample."""
+    df = pd.read_csv(path, sep='\t')
+    start = list(df.columns).index('detection_counts') + 1
+    samples = [c for c in df.columns[start:] if c != 'RI']
+    return df, samples
+
+
+def match_features_rtmz(ref_mz, ref_rt, mz, rt, mz_tolerance_ppm=5, rt_tolerance=10):
+    """
+    One-to-one matching of features (mz, rt arrays) to reference features within mz_tolerance_ppm and rt_tolerance;
+    candidate pairs are assigned by ascending combined distance (dmz/tolerance)^2 + (drt/rt_tolerance)^2.
+    Returns list of (reference index, feature index).
+    """
+    ref_mz, ref_rt = np.asarray(ref_mz, dtype=float), np.asarray(ref_rt, dtype=float)
+    mz, rt = np.asarray(mz, dtype=float), np.asarray(rt, dtype=float)
+    if not len(ref_mz) or not len(mz):
+        return []
+    order = np.argsort(ref_mz)
+    s = ref_mz[order]
+    tol = mz * mz_tolerance_ppm * 0.000001
+    lo, hi = np.searchsorted(s, mz - tol, side='left'), np.searchsorted(s, mz + tol, side='right')
+    pairs = []
+    for jj in range(len(mz)):
+        for kk in order[lo[jj]:hi[jj]]:
+            drt = abs(ref_rt[kk] - rt[jj])
+            if drt <= rt_tolerance:
+                pairs.append((((ref_mz[kk] - mz[jj]) / tol[jj]) ** 2 + (drt / rt_tolerance) ** 2, int(kk), jj))
+    pairs.sort()
+    used_ref, used, matched = set(), set(), []
+    for _, kk, jj in pairs:
+        if kk not in used_ref and jj not in used:
+            used_ref.add(kk)
+            used.add(jj)
+            matched.append((kk, jj))
+    return matched
+
+
+def join_tables_rtmz(file_list_paths, parameters):
+    """
+    join --join_algorithm rtmz: join feature tables by matching features on m/z and rtime, by brute force,
+    without m/z or RT alignment. Suited for tables whose retention is consistent, notably GC-MS by
+    retention index: with --workflow GC, RI is used as rtime, from the RI column of feature tables
+    (process --kovats) or computed with --kovats; tolerance ri_tolerance. Otherwise rtime (seconds),
+    tolerance lc_rt_tolerance. Also an option when composite_table_merge fails.
+
+    The table with most samples (then most features) is the reference; each other table's features are
+    matched one-to-one to the joined features (match_features_rtmz), unmatched features are added.
+    A joined feature takes m/z, rtime and peak metrics from its strongest member (largest peak_area);
+    sample values are copied (0 if no match in a table), peak_area is their sum.
+
+    Outputs in join_<project>_<time stamp>/: Feature_table.tsv (asari format; RI column for GC),
+    join_rtmz_record.tsv (feature IDs of each table per joined feature), project.json.
+    """
+    time_stamp = ''.join([str(x) for x in time.localtime()[1:6]])
+    outdir = os.path.join(parameters['outdir'], '_'.join(['join', parameters['project_name'], time_stamp]))
+    os.makedirs(outdir, exist_ok=True)
+    paths = verify_path_list(file_list_paths)
+    tables = []
+    for path in paths:
+        df, samples = read_feature_table(path)
+        tables.append({'path': path, 'df': df, 'samples': samples})
+    if len(tables) < 2:
+        print("join rtmz needs at least 2 feature tables.")
+        return None
+
+    use_ri = parameters.get('workflow') == 'GC' and (
+        parameters.get('kovats') or all('RI' in t['df'].columns for t in tables))
+    if use_ri:
+        from .gc_functions import read_fit_KovatsIndex_rtime, rtime_to_ri
+        ri_model = read_fit_KovatsIndex_rtime(parameters['kovats']) if parameters.get('kovats') else None
+        for t in tables:
+            if 'RI' in t['df'].columns:
+                t['rt'] = t['df']['RI'].values.astype(float)
+            else:
+                t['rt'] = np.array([rtime_to_ri(x, ri_model) for x in t['df']['rtime']])
+        rt_tolerance, rt_label = parameters.get('ri_tolerance', 30), 'RI'
+    else:
+        if parameters.get('workflow') == 'GC':
+            print("Warning: GC-MS tables without RI and no --kovats; matching by rtime (lc_rt_tolerance).")
+        for t in tables:
+            t['rt'] = t['df']['rtime'].values.astype(float)
+        rt_tolerance, rt_label = parameters.get('lc_rt_tolerance', 10), 'rtime'
+    print(f"Joining {len(tables)} feature tables by m/z ({parameters['mz_tolerance_ppm']} ppm) "
+          f"and {rt_label} (tolerance {rt_tolerance}).")
+
+    tables.sort(key=lambda t: (len(t['samples']), len(t['df'])), reverse=True)
+    # sample column names must be unique across tables
+    seen = set()
+    for ii, t in enumerate(tables):
+        t['out_samples'] = []
+        for c in t['samples']:
+            name = c if c not in seen else f"{c}__table{ii + 1}"
+            seen.add(name)
+            t['out_samples'].append(name)
+
+    # joined features: member index per table; consensus m/z and rt from the strongest member
+    ref = tables[0]
+    joined = [{0: ii} for ii in range(len(ref['df']))]
+    cons_mz = list(ref['df']['mz'].values.astype(float))
+    cons_rt = list(ref['rt'])
+    cons_area = list(ref['df']['peak_area'].values.astype(float))
+    for tt, t in enumerate(tables[1:], start=1):
+        matched = match_features_rtmz(cons_mz, cons_rt, t['df']['mz'].values, t['rt'],
+                                      parameters['mz_tolerance_ppm'], rt_tolerance)
+        matched_set = set()
+        areas = t['df']['peak_area'].values.astype(float)
+        for kk, jj in matched:
+            joined[kk][tt] = jj
+            matched_set.add(jj)
+            if areas[jj] > cons_area[kk]:
+                cons_mz[kk], cons_rt[kk], cons_area[kk] = float(t['df']['mz'].iloc[jj]), float(t['rt'][jj]), areas[jj]
+        for jj in range(len(t['df'])):
+            if jj not in matched_set:
+                joined.append({tt: jj})
+                cons_mz.append(float(t['df']['mz'].iloc[jj]))
+                cons_rt.append(float(t['rt'][jj]))
+                cons_area.append(areas[jj])
+        print(f"    {os.path.basename(os.path.dirname(t['path'])) or t['path']}: {len(matched)} of {len(t['df'])} "
+              f"features matched; {len(cons_mz)} joined features.")
+
+    # output table
+    rows, records = [], []
+    for ii, members in enumerate(joined):
+        best_t, best_j = max(members.items(), key=lambda x: float(tables[x[0]]['df']['peak_area'].iloc[x[1]]))
+        src = tables[best_t]['df'].iloc[best_j]
+        row = {'id_number': f'F{ii}', 'mz': src['mz'], 'rtime': src['rtime'],
+               'rtime_left_base': src['rtime_left_base'], 'rtime_right_base': src['rtime_right_base'],
+               'parent_masstrack_id': src['parent_masstrack_id'], 'peak_area': 0,
+               'cSelectivity': src['cSelectivity'], 'goodness_fitting': src['goodness_fitting'], 'snr': src['snr'],
+               'detection_counts': 0}
+        if use_ri:
+            row['RI'] = round(float(np.mean([tables[t]['rt'][j] for t, j in members.items()])), 2)
+        for tt, t in enumerate(tables):
+            values = t['df'][t['samples']].iloc[members[tt]].values if tt in members else np.zeros(len(t['samples']))
+            for name, v in zip(t['out_samples'], values):
+                row[name] = v
+        rows.append(row)
+        records.append([f'F{ii}'] + [tables[tt]['df']['id_number'].iloc[members[tt]] if tt in members else ''
+                                     for tt in range(len(tables))])
+    out = pd.DataFrame(rows)
+    sample_cols = [c for t in tables for c in t['out_samples']]
+    out[sample_cols] = out[sample_cols].fillna(0).round().astype(np.int64)
+    out['peak_area'] = out[sample_cols].sum(axis=1)
+    out['detection_counts'] = (out[sample_cols] > 1).sum(axis=1)
+    out = out[FEATURE_META_COLUMNS + (['RI'] if use_ri else []) + sample_cols]
+    outfile = os.path.join(outdir, 'Feature_table.tsv')
+    out.to_csv(outfile, sep='\t', index=False)
+    pd.DataFrame(records, columns=['id_number'] + [t['path'] for t in tables]).to_csv(
+        os.path.join(outdir, 'join_rtmz_record.tsv'), sep='\t', index=False)
+    desc = dict(parameters, run='join', join_algorithm='rtmz', join_tables=[t['path'] for t in tables],
+                rt_matched_by=rt_label)
+    with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
+        json.dump(desc, f, ensure_ascii=False, indent=2, cls=NpEncoder)
+    print(f"\nJoined feature table ({len(out)} features x {len(sample_cols)} samples) written to {outfile}.")
+    return outfile
+
+
+# -----------------------------------------------------------------------------
 # join_algorithm dispatch
 # -----------------------------------------------------------------------------
 
-JOIN_ALGORITHMS = ['composite_table_merge', 'annotation_combine']
+JOIN_ALGORITHMS = ['composite_table_merge', 'rtmz', 'annotation_combine']
 
 def join_project(file_list_paths, parameters):
     """
     Run subcommand `join` by parameters['join_algorithm']:
-    'composite_table_merge' (default) joins LC/GC-MS feature tables (join_tables);
+    'composite_table_merge' (default) joins LC/GC-MS feature tables (join_tables), with m/z and RT alignment;
+    'rtmz' joins feature tables by matching features on m/z and rtime (RI for GC-MS with RI or --kovats);
     'annotation_combine' combines annotations from different runs or methods, by workflow
     (GC: combine_gc_annotations; LC or LCMSMS: combine_lc_annotations).
     """
     algorithm = parameters.get('join_algorithm', 'composite_table_merge')
     if algorithm == 'composite_table_merge':
-        join_tables(file_list_paths, parameters)
+        try:
+            join_tables(file_list_paths, parameters, on_rt_failure=parameters.get('join_on_rt_failure', 'stop'))
+        except Exception as err:
+            print(f"\njoin --join_algorithm composite_table_merge failed: {err}\n"
+                  "The tables can be joined by brute force with --join_algorithm rtmz, matching features by m/z "
+                  "and rtime (lc_rt_tolerance, seconds) or, for GC-MS with RI or --kovats, by RI (ri_tolerance).")
+            raise SystemExit(1)
+    elif algorithm == 'rtmz':
+        join_tables_rtmz(file_list_paths, parameters)
     elif algorithm == 'annotation_combine':
         if parameters['workflow'] == 'GC':
             combine_gc_annotations(file_list_paths, parameters)

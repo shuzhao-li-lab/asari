@@ -23,6 +23,8 @@ from .chromatograms import extract_massTracks_, extract_ms2_spectra_
 from .utils import bulk_process
 from .samples import encode_mass_tracks
 
+GROUPED_WORKFLOWS = ('LC', 'GC', 'LCMSMS')
+
 
 # -----------------------------------------------------------------------------
 # main workflow for `process`
@@ -88,6 +90,7 @@ def process_project(list_input_files, parameters):
 
     The pickle folder is removed after the processing by default.
     """
+    user_reference = parameters.get('reference')      # before workflow_setup, which sets the chosen reference
     if parameters['workflow'] == "MSMS":
         # MS2 spectra only, no mass tracks
         EE = workflow_setup_MSMS(list_input_files, parameters)
@@ -95,6 +98,16 @@ def process_project(list_input_files, parameters):
         # mass track extraction per file is done in workflow_setup
         EE = workflow_setup(list_input_files, parameters)
     print(f'Processing Experiment Using {parameters["workflow"]} Workflow...')
+
+    if parameters.get('process_by_groups'):
+        if parameters['workflow'] in GROUPED_WORKFLOWS and not parameters.get('precursor_features'):
+            if process_by_groups(EE, parameters, user_reference):
+                if parameters['database_mode'] != 'memory':
+                    remove_intermediate_pickles(parameters)
+                return
+        else:
+            print(f"--process_by_groups is not used for workflow {parameters['workflow']}"
+                  f"{' with --precursor_features' if parameters.get('precursor_features') else ''}.")
 
     if parameters['workflow'] == "LC":
         EE.process_all_LC() 
@@ -119,6 +132,135 @@ def process_project(list_input_files, parameters):
 
     if parameters['database_mode'] != 'memory':
         remove_intermediate_pickles(parameters)
+
+
+def process_by_groups(EE, parameters, user_reference=None):
+    """
+    Process sample groups separately, then join them (--process_by_groups).
+    Alignment of m/z and RT between different sample types (e.g. blanks, QC, a different method) is difficult
+    and not always justified; within a group of similar samples it should be accurate.
+
+    1. Sample groups by TIC (constructors.tic_cluster_samples); returns False if only one group,
+       to process all samples together as usual.
+    2. Each group is processed as its own experiment (MassGrid, RT alignment, peak detection), in
+       groups/group_<k>/; group 1 is the largest. The reference sample is chosen within each group
+       (a user specified --reference only applies to its own group).
+    3. Other groups are joined to group 1: GC-MS tables with RI (--kovats) by join rtmz on RI;
+       otherwise by one join composite_table_merge with group 1 as reference (on_rt_failure='skip').
+       A group whose RT alignment to group 1 fails (too few landmark features) is not joined: its
+       feature table is written as Feature_table_group_<k>.tsv, with a warning.
+
+    Outputs: Feature_table.tsv (group 1 and joined groups), Feature_table_group_<k>.tsv (groups not
+    joined), sample_groups.tsv, tic_clustering.tsv, project.json; LCMSMS MS/MS spectra per group.
+    groups/ is kept only with --diagnosis True.
+    """
+    import copy
+    import shutil
+    from .constructors import tic_cluster_samples
+    from .join import join_tables, join_tables_rtmz, join_result_to_feature_table
+
+    registry, outdir = EE.sample_registry, parameters['outdir']
+    groups = tic_cluster_samples(registry, EE.valid_sample_ids, EE.reference_sample_id, outdir)
+    if len(set(groups.values())) < 2:
+        print("Processing by sample groups: one group found, processing all samples together.\n")
+        return False
+    name_to_sid = {registry[s]['name']: s for s in EE.valid_sample_ids}
+    group_sids = {}
+    for name, g in groups.items():
+        group_sids.setdefault(g, []).append(name_to_sid[name])
+    groups_dir = os.path.join(outdir, 'groups')
+    print(f"\nProcessing {len(EE.valid_sample_ids)} samples in {len(group_sids)} sample groups, sizes "
+          f"{[len(group_sids[g]) for g in sorted(group_sids)]}.\n")
+
+    results = []
+    for g in sorted(group_sids):
+        sids = group_sids[g]
+        p = copy.deepcopy(parameters)
+        p['outdir'] = os.path.join(groups_dir, f'group_{g}')
+        p['_sample_group'] = g
+        names = [registry[s]['name'] for s in sids]
+        p['reference'] = user_reference if user_reference and any(
+            os.path.basename(user_reference).replace('.mzML', '') == n for n in names) else None
+        os.makedirs(p['outdir'], exist_ok=True)
+        print(f"========== Sample group {g}: {len(sids)} samples ==========")
+        sub_registry = {s: registry[s] for s in sids}
+        EEg = ext_Experiment(sub_registry, p)
+        if p['workflow'] == 'LCMSMS':
+            EEg.process_all_LCMSMS()
+        else:
+            EEg.process_all_LC()
+        EEg.export_all(diagnosis=p['diagnosis'])
+        results.append({'group': g, 'samples': names, 'outdir': p['outdir'],
+                        'table': os.path.join(p['outdir'], p['output_feature_table']),
+                        'reference_sample': registry[EEg.reference_sample_id]['name'],
+                        'unaligned_samples': [s.name for s in EEg.all_samples if not s.is_rt_aligned]})
+
+    # join other groups to group 1
+    ref, others = results[0], results[1:]
+    ref['status'] = 'reference'
+    jp = copy.deepcopy(parameters)
+    jp['outdir'] = groups_dir
+    use_rtmz = parameters['workflow'] == 'GC' and bool(parameters.get('kovats'))
+
+    def table_list(items, tag):
+        path = os.path.join(groups_dir, f'join_list_{tag}.txt')
+        with open(path, 'w') as f:
+            f.write('\n'.join(r['table'] for r in items) + '\n')
+        return path
+
+    main_table = os.path.join(outdir, parameters['output_feature_table'])
+    jp['project_name'] = 'groups'
+    joined = []
+    if use_rtmz:
+        joined = others
+        for r in others:
+            r['status'] = 'joined (rtmz, RI)'
+        shutil.copy(join_tables_rtmz(table_list([ref] + others, 'all'), jp), main_table)
+    else:
+        # one join; groups failing RT alignment to group 1 are left out (on_rt_failure='skip')
+        join_dir, skipped = join_tables(table_list([ref] + others, 'all'), jp, keep_order=True, on_rt_failure='skip')
+        reasons = {os.path.normpath(path): reason for path, reason in skipped}
+        for r in others:
+            reason = reasons.get(os.path.normpath(r['table']))
+            if reason:
+                r['status'] = f'not joined: {reason}'
+                print(f"\n    ~warning~ Sample group {r['group']} ({len(r['samples'])} samples) is not joined to "
+                      f"group 1: {reason}\n    Its features are in Feature_table_group_{r['group']}.tsv.\n")
+            else:
+                r['status'] = 'joined'
+                joined.append(r)
+        if joined:
+            join_result_to_feature_table(os.path.join(join_dir, 'asari_join_result.tsv'), main_table)
+        else:
+            shutil.copy(ref['table'], main_table)
+    for r in others:
+        if r not in joined:
+            shutil.copy(r['table'], os.path.join(outdir, f"Feature_table_group_{r['group']}.tsv"))
+    for r in results:                     # MS/MS spectra of LCMSMS, per group
+        for f in os.listdir(r['outdir']):
+            if f.startswith('ms2_spectra'):
+                base, ext = os.path.splitext(f)
+                shutil.copy(os.path.join(r['outdir'], f), os.path.join(outdir, f"{base}_group_{r['group']}{ext}"))
+
+    with open(os.path.join(outdir, 'sample_groups.tsv'), 'w') as f:
+        f.write('group\tnumber_samples\treference_sample\tstatus\tunaligned_samples_in_group\tsamples\n')
+        for r in results:
+            f.write(f"{r['group']}\t{len(r['samples'])}\t{r['reference_sample']}\t{r['status']}\t"
+                    f"{','.join(r['unaligned_samples'])}\t{','.join(r['samples'])}\n")
+    desc = dict(parameters, sample_groups=[{k: v for k, v in r.items() if k not in ('outdir', 'table')} for r in results])
+    with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
+        f.write(json.dumps(desc, indent=2))
+    n_main = sum(1 for _ in open(main_table)) - 1
+    print(f"\nFeature table of group 1 and {len(joined)} joined group(s): {n_main} features, written to {main_table}.")
+    not_joined = [r['group'] for r in others if r not in joined]
+    if not_joined:
+        print(f"    ~warning~ Sample groups not joined (RT alignment failed): {not_joined}; "
+              f"see Feature_table_group_<k>.tsv and sample_groups.tsv. "
+              f"They may be joined by brute force: asari join --join_algorithm rtmz.")
+    EE.export_readme()
+    if not parameters['diagnosis']:
+        shutil.rmtree(groups_dir, ignore_errors=True)
+    return True
 
 
 def read_project_dir(directory, file_pattern='.mzML'):

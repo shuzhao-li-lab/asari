@@ -38,7 +38,7 @@ asari peek -i mydir/sample1.mzML             # inspect a single file
 asari process -i mydir/project_dir           # LC-MS feature extraction (default workflow)
 ```
 
-Common options: `-i/--input` (directory of mzML files, or a file; `--files` for a text list of mzML paths), `-o/--output` (default: current directory), `-j/--project` (project name), `--mode pos|neg`, `--workflow`, `-p` (parameter YAML file; template at `test/parameters.yaml`), `--rt_standards` (table of RT alignment standards: compound, mz, rtime or rtime_min).
+Common options: `-i/--input` (directory of mzML files, or a file; `--files` for a text list of mzML paths), `-o/--output` (default: current directory), `-j/--project` (project name), `--mode pos|neg`, `--workflow`, `-p` (parameter YAML file; template at `test/parameters.yaml`), `--rt_standards` (table of RT alignment standards: compound, mz, rtime or rtime_min), `--process_by_groups T` (process sample groups by TIC, e.g. blanks, separately and join them; see [GUIDE.md](GUIDE.md#processing-by-sample-groups)).
 Every run writes a time-stamped result directory, e.g. `<project>_<time stamp>/` for `process`, `<project>_annotation_<time stamp>/` for `annotate`, with a `project.json` recording all parameters.
 
 ## Workflows and subcommands
@@ -63,6 +63,7 @@ Subcommands are `peek, process, deconvolute, annotate, join, viz`. Each takes `-
 | `annotate` | `GC` | `--search_algorithm reverse` (default) | feature table with RI (or `--kovats`), GC-MS library (`--db`, MSP/JSON; default built-in) | `empCpds_`, `Features_<project>.tsv`, `Annotated_pseudospectra_<project>.json`/`.msp` |
 | `annotate` | `GC` | `--search_algorithm forward`, `--hires T` (default) or `F` (unit m/z) | pseudospectra (JSON/MSP), or feature table (deconvoluted first by `--deconvolution_algorithm`) | same as above |
 | `join` | `LC`, `GC` | `--join_algorithm composite_table_merge` (default) | list of feature tables or process directories | `join_<project>_<time stamp>/asari_join_result.tsv` |
+| `join` | `LC`, `GC` | `--join_algorithm rtmz`: match features by m/z and rtime, or RI for GC (`--workflow GC`, RI column or `--kovats`) | list of feature tables or process directories | `join_<project>_<time stamp>/Feature_table.tsv` |
 | `join` | `GC` | `--join_algorithm annotation_combine` | list of GC annotation results | combined annotation, same files as GC `annotate` |
 | `join` | `LC`, `LCMSMS` | `--join_algorithm annotation_combine` | list of result directories of one `process` run: LC/LCMSMS `annotate`, optional `deconvolute` (preannotation) and the `process` directory | `Features_<project>.tsv`, `Annotated_features_<project>.json` (MS1 features with MS1 and MS/MS annotations); `<project>_MS2_annotation.tsv`/`.json` (all MS/MS annotations) |
 | `viz` | `LC`, `GC` | | `process` result directory (run with `--diagnosis T`) | dashboard in web browser |

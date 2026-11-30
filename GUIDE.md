@@ -220,6 +220,15 @@ A legacy FlashEntropySearch pickle can be converted by `python -m asari.ms2batch
 `asari process --workflow DIMS` processes direct infusion data: mass tracks are aligned into a MassGrid, without RT alignment or peak detection, and the feature table reports the max intensity per mass track per sample.
 DI-MS data often have lower intensities than LC-MS; consider a lower `--min_peak_height` (e.g. by checking `asari peek`).
 
+## Processing by sample groups
+
+Experiments often contain blank controls, QC samples or samples of a different method, which can be very different from study samples, and m/z and RT alignment between different sample types is difficult and not always justified. With `--process_by_groups T` (LC, GC, LCMSMS; opt-in), `process` groups samples by their total ion chromatograms (TIC shape and level, see `tic_clustering.tsv`), and if there is more than one group:
+
+1. each group is processed as its own experiment (MassGrid, RT alignment and feature detection), with its own reference sample; a single-sample group is processed alone;
+2. other groups are joined to the largest group (normally the study samples), in one join: by `join` composite_table_merge (with failing groups left out), or by `join` rtmz on RI for GC-MS with `--kovats`. A group whose RT alignment to the largest group fails (fewer than `peak_number_rt_calibration` landmark features) is not joined: its features are written to `Feature_table_group_<k>.tsv`, with a warning.
+
+Output: `Feature_table.tsv` (the largest group and the joined groups), `Feature_table_group_<k>.tsv` for groups not joined, `sample_groups.tsv` (samples, reference sample and join status per group), and `project.json` with the groups. The per group results in `groups/group_<k>/` are kept only with `--diagnosis True`. With one group, processing is the same as without `--process_by_groups`.
+
 ## Joining results
 
 To join data from multiple feature tables using the same LC/GC-MS method, e.g. batches or parallel processing of a large dataset:
@@ -227,7 +236,13 @@ To join data from multiple feature tables using the same LC/GC-MS method, e.g. b
 `asari join -i pathlist.txt -o OUTDIR -j project_name`
 
 The input for `join` is a list of project directories or paths to feature tables (`Feature_table.tsv`), each a result of asari processing.
-This uses the default `--join_algorithm composite_table_merge`, which simulates full feature detection; results are in `join_<project>_<time stamp>/asari_join_result.tsv`.
+This uses the default `--join_algorithm composite_table_merge`, which simulates full feature detection; results are in `join_<project>_<time stamp>/asari_join_result.tsv`. It aligns m/z and RT between tables; RT alignment needs at least `peak_number_rt_calibration` (default 20) landmark features matched to the reference table, otherwise it stops with a message; with `--join_on_rt_failure skip`, such tables are left out (listed in `skipped_tables.tsv`) and the others are joined. GC-MS tables with an RI column are not supported by this method.
+
+`--join_algorithm rtmz` joins feature tables by brute force, matching features one-to-one on m/z (`mz_tolerance_ppm`) and rtime (`lc_rt_tolerance`, default 10 s), without m/z or RT alignment:
+
+`asari join -i pathlist.txt -o OUTDIR -j project_name --join_algorithm rtmz`
+
+For GC-MS, `--workflow GC` matches by retention index instead of rtime (`ri_tolerance`, default 30), from the RI column of feature tables (`process --kovats`) or computed with `--kovats`. GC RI is consistent across batches and experiments, so this is the preferred way to join GC-MS tables; RI is only as consistent as the alkane standards behind it, so use the alkanes of each batch when processing it. The table with most samples is the reference; a joined feature takes m/z, rtime and peak metrics from its strongest member, and sample values are copied (0 where a table has no match). Results are in `join_<project>_<time stamp>/`: `Feature_table.tsv` (asari format, with RI for GC) and `join_rtmz_record.tsv` (feature IDs of each table per joined feature). This is also the option when `composite_table_merge` fails.
 
 To combine GC annotation results from different runs or methods on the same feature table (e.g. reverse search, and forward search on different deconvolutions or libraries):
 

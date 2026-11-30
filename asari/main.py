@@ -93,7 +93,7 @@ def annotate(parameters, args):
 
 def join(parameters, args):
     """
-    Run subcommand `join` by --join_algorithm: composite_table_merge (default) on multiple feature tables;
+    Run subcommand `join` by --join_algorithm: composite_table_merge (default) or rtmz on multiple feature tables;
     annotation_combine on multiple annotation results (GC, LC or LCMSMS workflow).
     """
     join_project(args.input, parameters=parameters)
@@ -420,9 +420,15 @@ def update_params_from_CLI(parameters, args, debug_print=False):
     assert khipu_workflow, "khipu_workflow must be regular or tracing (got %s)." % parameters.get('khipu_workflow')
     parameters['khipu_workflow'] = khipu_workflow
     debug_print(to_print=f"Using khipu_workflow {khipu_workflow}")
+    if args.process_by_groups:
+        parameters['process_by_groups'] = booleandict[args.process_by_groups]
+        debug_print(to_print=f"Setting process_by_groups to: {parameters['process_by_groups']}")
     if args.precursor_features:
         parameters['precursor_features'] = booleandict[args.precursor_features]
         debug_print(to_print=f"Setting precursor_features to: {parameters['precursor_features']}")
+    if args.join_on_rt_failure:
+        assert args.join_on_rt_failure in ('stop', 'skip'), "join_on_rt_failure must be stop or skip."
+        parameters['join_on_rt_failure'] = args.join_on_rt_failure
     if args.join_algorithm:
         assert args.join_algorithm in JOIN_ALGORITHMS, \
             "join_algorithm must be one of %s." %', '.join(JOIN_ALGORITHMS)
@@ -578,12 +584,21 @@ def build_parser():
     parser.add_argument('--khipu_workflow',
             help='For LC deconvolute, khipu workflow: regular (natural isotopes only, default) '
                  'or tracing (isotope labeled samples, e.g. 13C)')
+    parser.add_argument('--process_by_groups',
+            help='For process (LC, GC, LCMSMS): process sample groups separately, by TIC clustering (e.g. blanks, '
+                 'QC, a different method), then join other groups to the largest group; a group failing RT alignment '
+                 'is written to Feature_table_group_<k>.tsv. groups/ kept with --diagnosis True (default False)')
     parser.add_argument('--precursor_features',
             help='For LCMSMS process, build the feature table from MS/MS precursors without elution peak detection: '
                  'one feature per precursor m/z and RT group, intensity by the MS1 peak nearest to the precursor '
                  '(height, not area) (default False)')
+    parser.add_argument('--join_on_rt_failure', type=str,
+            help='For `join` composite_table_merge: stop (default) or skip, when RT alignment of a table to the '
+                 'reference fails (too few landmark features); skip leaves the table out and joins the others')
     parser.add_argument('--join_algorithm', type=str,
-            help='For `join`: composite_table_merge (default), joining LC/GC-MS feature tables; '
+            help='For `join`: composite_table_merge (default), joining LC/GC-MS feature tables with m/z and RT alignment; '
+                 'rtmz, joining feature tables by matching features on m/z and rtime (lc_rt_tolerance), or on RI for '
+                 '--workflow GC with RI columns or --kovats (ri_tolerance), e.g. GC-MS batches or when composite_table_merge fails; '
                  'or annotation_combine, combining annotation results of different runs or methods '
                  '(--workflow GC: a text file listing annotation JSON files or directories; '
                  '--workflow LC or LCMSMS: a text file listing process, deconvolute and annotate result directories)')

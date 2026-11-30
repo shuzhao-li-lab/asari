@@ -147,6 +147,88 @@ def find_peak_near_rtime(intensity, rtimes, target_rtime, window, min_peak_heigh
     return {'apex': apex, 'height': float(intensity[apex]), 'rtime': float(rtimes[apex])}
 
 
+def tic_cluster_samples(registry, sample_ids, reference_sample_id, outdir,
+                        n_bins=150, trim=0.02, level_weight=1.0, distance_cutoff=0.6, max_listed=10):
+    """
+    Group samples by their total ion chromatograms (TIC), to tell apart sample types such as
+    blank controls, QC and study samples, which may align poorly when processed together.
+    Test step: groups are reported, not yet used in processing.
+
+    Each sample's TIC (sample_registry 'tic', per MS1 scan) is averaged in n_bins retention time bins
+    over the RT range shared by all samples, with the run start and end trimmed by `trim` (fraction),
+    and log10 transformed. The distance between two samples combines TIC shape and level:
+        (1 - Pearson r of the profiles) + level_weight * |difference of median log10 TIC|,
+    so that a 2-fold lower TIC (e.g. blanks) adds 0.3. Samples are clustered by average linkage,
+    and the tree is cut at distance_cutoff. The cut is lenient on purpose: groups are meant to
+    separate samples that RT alignment cannot handle together (e.g. blanks, a different method),
+    not batches of the same sample type. In test datasets, samples of one type merged at <= 0.53,
+    a different LC method at 0.70 and blanks at 0.88.
+    Groups are numbered by size, 1 the largest.
+
+    Returns
+    -------
+    {sample name: group number}; empty if fewer than 3 samples have TIC.
+    Writes tic_clustering.tsv in the output directory (sample, group, total TIC, median log10 TIC,
+    mean correlation to other samples in its group).
+    """
+    tic_groups = {}
+    sids = [sid for sid in sample_ids if registry[sid].get('tic') is not None]
+    if len(sids) < 3:
+        return tic_groups
+    names = [registry[sid]['name'] for sid in sids]
+    rtimes = [np.asarray(registry[sid]['list_retention_time'], dtype=float) for sid in sids]
+    tics = [np.asarray(registry[sid]['tic'], dtype=float) for sid in sids]
+    lo, hi = max(rt.min() for rt in rtimes), min(rt.max() for rt in rtimes)
+    lo, hi = lo + trim * (hi - lo), hi - trim * (hi - lo)
+    if hi <= lo:
+        print("TIC clustering skipped: no shared retention time range.")
+        return tic_groups
+    edges = np.linspace(lo, hi, n_bins + 1)
+    profiles = []
+    for rt, tic in zip(rtimes, tics):
+        idx = np.digitize(rt, edges) - 1
+        ok = (idx >= 0) & (idx < n_bins)
+        counts = np.bincount(idx[ok], minlength=n_bins)
+        mean = np.bincount(idx[ok], tic[ok], minlength=n_bins) / np.maximum(counts, 1)
+        profiles.append(np.log10(mean + 1))
+    X = np.array(profiles)
+    level = np.median(X, axis=1)                            # median log10 TIC per sample
+    D = np.nan_to_num(pdist(X, 'correlation'), nan=1.0) \
+        + level_weight * pdist(level[:, None], 'cityblock')  # constant profile: shape distance 1
+    labels = fcluster(linkage(D, 'average'), distance_cutoff, 'distance')
+    # number groups by size, largest first
+    order = sorted(set(labels), key=lambda l: (-np.sum(labels == l), l))
+    labels = np.array([order.index(l) + 1 for l in labels])
+    tic_groups = dict(zip(names, labels.tolist()))
+
+    C = np.corrcoef(X)
+    rows = []
+    for ii, name in enumerate(names):
+        same = [jj for jj in range(len(names)) if labels[jj] == labels[ii] and jj != ii]
+        rows.append((name, labels[ii], tics[ii].sum(), level[ii], np.mean(C[ii, same]) if same else np.nan))
+    outfile = os.path.join(outdir, 'tic_clustering.tsv')
+    with open(outfile, 'w', newline='') as f:
+        writer = csv.writer(f, delimiter='\t')
+        writer.writerow(['sample', 'tic_group', 'total_tic', 'median_log10_tic', 'mean_corr_in_group'])
+        for name, g, total, lev, corr in rows:
+            writer.writerow([name, g, f"{total:.4g}", round(lev, 3), '' if np.isnan(corr) else round(corr, 3)])
+
+    n_groups = labels.max()
+    sizes = [int(np.sum(labels == g)) for g in range(1, n_groups + 1)]
+    print(f"TIC clustering of {len(names)} samples: {n_groups} group(s), sizes {sizes}.")
+    ref_name = registry[reference_sample_id]['name'] if reference_sample_id in registry else ''
+    for g in range(1, n_groups + 1):
+        members = sorted(n for n, l in zip(names, labels) if l == g)
+        total = np.median([r[2] for r in rows if r[1] == g])
+        med_level = np.median([r[3] for r in rows if r[1] == g])
+        listed = ', '.join(members[:max_listed]) + (f', ... ({len(members)} samples)' if len(members) > max_listed else '')
+        ref = ' [includes reference sample]' if ref_name in members else ''
+        print(f"  group {g}: median total TIC {total:.3g}, median log10 TIC {med_level:.2f}; {listed}{ref}")
+    print(f"Written to {outfile}.\n")
+    return tic_groups
+
+
+
 class MassGrid:
     """
     MassGrid is the concept for m/z correspondence in asari.
@@ -632,84 +714,18 @@ class CompositeMap:
         # self.reference_mzdict = {}
         self.composite_mass_tracks = {}             # following MassGrid indices
 
-    def tic_clustering(self, n_bins=150, trim=0.02, level_weight=1.0, distance_cutoff=0.6, max_listed=10):
+    def tic_clustering(self, **kwargs):
         """
-        Group samples by their total ion chromatograms (TIC), to tell apart sample types such as
-        blank controls, QC and study samples, which may align poorly when processed together.
-        Test step: groups are reported, not yet used in processing.
-
-        Each sample's TIC (sample_registry 'tic', per MS1 scan) is averaged in n_bins retention time bins
-        over the RT range shared by all samples, with the run start and end trimmed by `trim` (fraction),
-        and log10 transformed. The distance between two samples combines TIC shape and level:
-            (1 - Pearson r of the profiles) + level_weight * |difference of median log10 TIC|,
-        so that a 2-fold lower TIC (e.g. blanks) adds 0.3. Samples are clustered by average linkage,
-        and the tree is cut at distance_cutoff. The cut is lenient on purpose: groups are meant to
-        separate samples that RT alignment cannot handle together (e.g. blanks, a different method),
-        not batches of the same sample type. In test datasets, samples of one type merged at <= 0.53,
-        a different LC method at 0.70 and blanks at 0.88.
-        Groups are numbered by size, 1 the largest.
-
-        Updates
-        -------
-        self.tic_groups : {sample name: group number}; empty if fewer than 3 samples have TIC.
-        Writes tic_clustering.tsv in the output directory (sample, group, total TIC, median log10 TIC,
-        mean correlation to other samples in its group).
+        Group samples by their total ion chromatograms (TIC); see tic_cluster_samples.
+        Skipped within a sample group of processing by groups (parameters['_sample_group']).
+        Updates self.tic_groups, {sample name: group number}; writes tic_clustering.tsv.
         """
         self.tic_groups = {}
-        registry = self.experiment.sample_registry
-        sids = [sid for sid in self.experiment.valid_sample_ids if registry[sid].get('tic') is not None]
-        if len(sids) < 3:
+        if self.experiment.parameters.get('_sample_group'):
             return self.tic_groups
-        names = [registry[sid]['name'] for sid in sids]
-        rtimes = [np.asarray(registry[sid]['list_retention_time'], dtype=float) for sid in sids]
-        tics = [np.asarray(registry[sid]['tic'], dtype=float) for sid in sids]
-        lo, hi = max(rt.min() for rt in rtimes), min(rt.max() for rt in rtimes)
-        lo, hi = lo + trim * (hi - lo), hi - trim * (hi - lo)
-        if hi <= lo:
-            print("TIC clustering skipped: no shared retention time range.")
-            return self.tic_groups
-        edges = np.linspace(lo, hi, n_bins + 1)
-        profiles = []
-        for rt, tic in zip(rtimes, tics):
-            idx = np.digitize(rt, edges) - 1
-            ok = (idx >= 0) & (idx < n_bins)
-            counts = np.bincount(idx[ok], minlength=n_bins)
-            mean = np.bincount(idx[ok], tic[ok], minlength=n_bins) / np.maximum(counts, 1)
-            profiles.append(np.log10(mean + 1))
-        X = np.array(profiles)
-        level = np.median(X, axis=1)                            # median log10 TIC per sample
-        D = np.nan_to_num(pdist(X, 'correlation'), nan=1.0) \
-            + level_weight * pdist(level[:, None], 'cityblock')  # constant profile: shape distance 1
-        labels = fcluster(linkage(D, 'average'), distance_cutoff, 'distance')
-        # number groups by size, largest first
-        order = sorted(set(labels), key=lambda l: (-np.sum(labels == l), l))
-        labels = np.array([order.index(l) + 1 for l in labels])
-        self.tic_groups = dict(zip(names, labels.tolist()))
-
-        C = np.corrcoef(X)
-        rows = []
-        for ii, name in enumerate(names):
-            same = [jj for jj in range(len(names)) if labels[jj] == labels[ii] and jj != ii]
-            rows.append((name, labels[ii], tics[ii].sum(), level[ii], np.mean(C[ii, same]) if same else np.nan))
-        outfile = os.path.join(self.experiment.parameters['outdir'], 'tic_clustering.tsv')
-        with open(outfile, 'w', newline='') as f:
-            writer = csv.writer(f, delimiter='\t')
-            writer.writerow(['sample', 'tic_group', 'total_tic', 'median_log10_tic', 'mean_corr_in_group'])
-            for name, g, total, lev, corr in rows:
-                writer.writerow([name, g, f"{total:.4g}", round(lev, 3), '' if np.isnan(corr) else round(corr, 3)])
-
-        n_groups = labels.max()
-        sizes = [int(np.sum(labels == g)) for g in range(1, n_groups + 1)]
-        print(f"TIC clustering of {len(names)} samples: {n_groups} group(s), sizes {sizes}.")
-        ref_name = registry[self.experiment.reference_sample_id]['name']
-        for g in range(1, n_groups + 1):
-            members = sorted(n for n, l in zip(names, labels) if l == g)
-            total = np.median([r[2] for r in rows if r[1] == g])
-            med_level = np.median([r[3] for r in rows if r[1] == g])
-            listed = ', '.join(members[:max_listed]) + (f', ... ({len(members)} samples)' if len(members) > max_listed else '')
-            ref = ' [includes reference sample]' if ref_name in members else ''
-            print(f"  group {g}: median total TIC {total:.3g}, median log10 TIC {med_level:.2f}; {listed}{ref}")
-        print(f"Written to {outfile}.\n")
+        self.tic_groups = tic_cluster_samples(
+            self.experiment.sample_registry, self.experiment.valid_sample_ids,
+            self.experiment.reference_sample_id, self.experiment.parameters['outdir'], **kwargs)
         return self.tic_groups
 
     def get_sample_track(self, sample_name, list_mass_tracks, row, track_number):
