@@ -41,10 +41,15 @@ def decode_mass_tracks(encoded):
     """
     if not isinstance(encoded, dict) or encoded.get('format') != SPARSE_FORMAT:
         return encoded
-    n = len(encoded['meta'])
+    n, offsets, index, values = len(encoded['meta']), encoded['offsets'], encoded['index'], encoded['values']
     dense = np.zeros((n, encoded['rt_length']), dtype=encoded['dtype'])
-    rows = np.repeat(np.arange(n), np.diff(encoded['offsets']))
-    dense[rows, encoded['index']] = encoded['values']
+    # filled in chunks of tracks: temporary index arrays stay small (~2 MB) at the speed of one vectorized
+    # assignment; one assignment for all tracks needed ~30% of the dense array as temporaries
+    for start in range(0, n, 1000):
+        end = min(n, start + 1000)
+        a, b = offsets[start], offsets[end]
+        rows = np.repeat(np.arange(start, end, dtype=np.int32), np.diff(offsets[start:end + 1]))
+        dense[rows, index[a:b]] = values[a:b]
     list_mass_tracks = []
     for ii, meta in enumerate(encoded['meta']):
         track = dict(meta)

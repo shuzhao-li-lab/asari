@@ -32,7 +32,6 @@ from .utils import NpEncoder, is_extended_modification
 from .tools.file_io import read_features_from_asari_table
 from .tools.match_features import list_match_lcms_features
 from .mass_functions import all_mass_paired_mapping
-from .tools.plot import mirror_plot
 from .tools.entropy_search import clean_list_ms2spectra
 from .tools.msp_parser import parse_msp_to_listdict
 from .tools.cosine import cosine_similarity
@@ -1022,7 +1021,8 @@ class GCMS_Annotation:
         print(f"{json_output_file} was written to JSON and MSP formats.\n")
 
     def make_mirror_plots(self, list_empCpds):
-        """PDF mirror plot per empCpd, experimental peaks vs full library spectrum."""
+        """PDF mirror plot per empCpd, experimental peaks vs full library spectrum. Requires matplotlib."""
+        from .tools.plot import mirror_plot          # optional matplotlib, imported only when plots are made
         print("Exporting PDF mirror plots..\n")
         path_mirrorplots = os.path.join(self.outdir, "mirrorplots/")
         os.makedirs(path_mirrorplots, exist_ok=True)

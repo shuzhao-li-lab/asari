@@ -8,9 +8,9 @@ import pymzml
 
 try:
     from matplotlib import pyplot as plt
-
 except ImportError:
-    print("Missing plottling libraries.")
+    # matplotlib is optional (pip install "asari-metabolomics[plot]"); needed only when plot functions are called
+    print("Missing plotting library matplotlib; plot functions are not available.")
 
 # -----------------------------------------------------------------------------
 # Plot mass tracks and raw data points
@@ -41,7 +41,7 @@ def get_plot_region_from_file(infile, min_scan_number, max_scan_number, min_mz, 
     return alldata
 
 
-def plot_scatter_map_region(datapoints, figsize=(8,10), cmap=plt.cm.coolwarm, colorbar_orientation='horizontal'):
+def plot_scatter_map_region(datapoints, figsize=(8,10), cmap='coolwarm', colorbar_orientation='horizontal'):
     """
     Make a color map of LC-MS data, each dot a data point
     """
@@ -54,7 +54,7 @@ def plot_scatter_map_region(datapoints, figsize=(8,10), cmap=plt.cm.coolwarm, co
     #im.set_clim(0.0, 1.0)  # set the color limits
 
 
-def double_scatter_map_region(datapoints, figsize=(8,10), cmap=plt.cm.coolwarm, colorbar_orientation='horizontal'):
+def double_scatter_map_region(datapoints, figsize=(8,10), cmap='coolwarm', colorbar_orientation='horizontal'):
     """Scatter plots of m/z and intensity over rtime, colored by intensity."""
     datapoints = np.array(datapoints).T
     normZ = np.log2(datapoints[2]+1)
@@ -67,7 +67,7 @@ def double_scatter_map_region(datapoints, figsize=(8,10), cmap=plt.cm.coolwarm, 
     fig.colorbar(im2, ax=ax2, orientation=colorbar_orientation, shrink=0.3, ticks=[0], label='')
 
 
-def with_line_scatter_map_region(datapoints, figsize=(8,10), cmap=plt.cm.coolwarm):
+def with_line_scatter_map_region(datapoints, figsize=(8,10), cmap='coolwarm'):
     """Scatter plot of m/z and line plot of intensity over rtime."""
     datapoints = np.array(datapoints).T
     normZ = np.log2(datapoints[2]+1)
