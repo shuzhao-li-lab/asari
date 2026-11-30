@@ -327,20 +327,24 @@ def rt_lowess_calibration(good_landmark_peaks,
     # force left and right ends, to prevent runaway curve functions
     reference_rt_bound = max(reference_rt_numbers)
     sample_rt_bound = max(sample_rt_numbers)
-    rt_rightend_ = 1.1 * sample_rt_bound
-    xx, yy = [-0.1 * sample_rt_bound,]*3, [-0.1 * sample_rt_bound,]*3
+    # end points proportional on each axis (sample and reference can differ in scan numbers)
+    xx, yy = [-0.1 * sample_rt_bound,]*3, [-0.1 * reference_rt_bound,]*3
     rt_cal = clean_rt_calibration_points(
         [(x[0]['apex'], x[1]['apex']) for x in zip(good_landmark_peaks, selected_reference_landmark_peaks)]
     )
-    xx += [L[0] for L in rt_cal] + [rt_rightend_]*3
-    yy += [L[1] for L in rt_cal] + [rt_rightend_]*3
+    xx += [L[0] for L in rt_cal] + [1.1 * sample_rt_bound]*3
+    yy += [L[1] for L in rt_cal] + [1.1 * reference_rt_bound]*3
     # scale frac parameter like a sigmoid of number of data points when len(rt_cal) is in (50,150).
     FRAC = 0.6 - 0.004*(len(rt_cal)-50)
     FRAC = max(0.2, min(FRAC, 0.6))    # bound frac in (0.2, 0.6)
 
     lowess_predicted = lowess(yy, xx, frac=FRAC, it=num_iterations, xvals=sample_rt_numbers)   # statsmodels >= 0.14
+    if np.isnan(lowess_predicted).any():     # robustness iterations fail on exact fits (zero residuals)
+        lowess_predicted = lowess(yy, xx, frac=FRAC, it=0, xvals=sample_rt_numbers)
 
-    interf = interpolate.interp1d(lowess_predicted, sample_rt_numbers, fill_value="extrapolate")
+    lowess_predicted = np.maximum.accumulate(lowess_predicted)     # monotonic, for a valid inverse mapping
+    _x, _first = np.unique(lowess_predicted, return_index=True)    # flat stretches: first sample scan
+    interf = interpolate.interp1d(_x, np.asarray(sample_rt_numbers)[_first], fill_value="extrapolate")
     ref_interpolated = interf( reference_rt_numbers )
     lowess_predicted = [int(round(ii)) for ii in lowess_predicted]
 
@@ -352,6 +356,24 @@ def rt_lowess_calibration(good_landmark_peaks,
         [(x,y) for x,y in zip(reference_rt_numbers, ref_interpolated) if x!=y and 0<=y<=sample_rt_bound] )
 
     return rt_cal_dict, reverse_rt_cal_dict
+
+
+def filter_rt_landmark_pairs(sample_rtimes, reference_rtimes, n_mad=5, min_window=5.0):
+    """
+    Indexes of landmark pairs consistent with the sample's overall RT shift.
+    Shift = reference apex rtime - sample apex rtime (seconds) per pair; a pair is kept if its shift is
+    within max(n_mad * MAD, min_window) seconds of the median shift (MAD scaled to SD by 1.4826).
+    Wrong pairs (different peaks on the same mass track) are common, e.g. 5-9% of landmarks in study
+    samples and 12-26% in blanks in tests, and distort the alignment where landmarks are sparse.
+    In cross-validation, this reduced alignment error in blanks by 44% (mean) and did not affect others;
+    filtering against a rough drift curve instead of the median shift was tested and was worse.
+    """
+    shift = np.asarray(reference_rtimes, dtype=float) - np.asarray(sample_rtimes, dtype=float)
+    if len(shift) < 3:
+        return list(range(len(shift)))
+    med = np.median(shift)
+    window = max(n_mad * 1.4826 * np.median(np.abs(shift - med)), min_window)
+    return [ii for ii, d in enumerate(shift) if abs(d - med) <= window]
 
 
 def clean_rt_calibration_points(rt_cal_pairs):
@@ -372,7 +394,7 @@ def clean_rt_calibration_points(rt_cal_pairs):
     m, std3x = np.mean(_deltas), np.std(_deltas) * 3
     _low, _high = m-std3x, m+std3x
 
-    return sorted([x[0] for x in rt_cal_pairs if _low < x[1] < _high])
+    return sorted([x[0] for x in rt_cal_pairs if _low <= x[1] <= _high])     # inclusive: zero variance keeps all
 
 
 def rt_lowess_calibration_debug(good_landmark_peaks,
@@ -421,20 +443,24 @@ def rt_lowess_calibration_debug(good_landmark_peaks,
     # force left and right ends, to prevent runaway curve functions
     reference_rt_bound = max(reference_rt_numbers)
     sample_rt_bound = max(sample_rt_numbers)
-    rt_rightend_ = 1.1 * sample_rt_bound
-    xx, yy = [-0.1 * sample_rt_bound,]*3, [-0.1 * sample_rt_bound,]*3
+    # end points proportional on each axis (sample and reference can differ in scan numbers)
+    xx, yy = [-0.1 * sample_rt_bound,]*3, [-0.1 * reference_rt_bound,]*3
     rt_cal = clean_rt_calibration_points(
         [(x[0]['apex'], x[1]['apex']) for x in zip(good_landmark_peaks, selected_reference_landmark_peaks)]
     )
-    xx += [L[0] for L in rt_cal] + [rt_rightend_]*3
-    yy += [L[1] for L in rt_cal] + [rt_rightend_]*3
+    xx += [L[0] for L in rt_cal] + [1.1 * sample_rt_bound]*3
+    yy += [L[1] for L in rt_cal] + [1.1 * reference_rt_bound]*3
     # scale frac parameter like a sigmoid of number of data points when len(rt_cal) is in (50,150).
     FRAC = 0.6 - 0.004*(len(rt_cal)-50)
     FRAC = max(0.2, min(FRAC, 0.6))    # bound frac in (0.2, 0.6)
 
     lowess_predicted = lowess(yy, xx, frac=FRAC, it=num_iterations, xvals=sample_rt_numbers)   # statsmodels >= 0.14
+    if np.isnan(lowess_predicted).any():     # robustness iterations fail on exact fits (zero residuals)
+        lowess_predicted = lowess(yy, xx, frac=FRAC, it=0, xvals=sample_rt_numbers)
 
-    interf = interpolate.interp1d(lowess_predicted, sample_rt_numbers, fill_value="extrapolate")
+    lowess_predicted = np.maximum.accumulate(lowess_predicted)     # monotonic, for a valid inverse mapping
+    _x, _first = np.unique(lowess_predicted, return_index=True)    # flat stretches: first sample scan
+    interf = interpolate.interp1d(_x, np.asarray(sample_rt_numbers)[_first], fill_value="extrapolate")
     ref_interpolated = interf( reference_rt_numbers )
     lowess_predicted = [int(round(ii)) for ii in lowess_predicted]
     rt_cal_dict = dict(

@@ -22,6 +22,7 @@ from .mass_functions import (flatten_tuplelist,
                             auto_gradient_step,
                             nn_cluster_by_mz_seeds)
 from .chromatograms import (INTENSITY_DATA_TYPE,
+                            filter_rt_landmark_pairs,
                             rt_lowess_calibration_debug,
                             rt_lowess_calibration,
                             remap_intensity_track)
@@ -1221,6 +1222,12 @@ class CompositeMap:
                     good_landmark_peaks.append(Upeak)
                     selected_reference_landmark_peaks.append(ref_peak)
 
+        # drop landmark pairs inconsistent with the sample's overall RT shift (wrong peak pairs)
+        keep = filter_rt_landmark_pairs([sample.list_retention_time[p['apex']] for p in good_landmark_peaks],
+                                        [ref_rtimes[p['apex']] for p in selected_reference_landmark_peaks])
+        if len(keep) < len(good_landmark_peaks):
+            good_landmark_peaks = [good_landmark_peaks[ii] for ii in keep]
+            selected_reference_landmark_peaks = [selected_reference_landmark_peaks[ii] for ii in keep]
         _NN = len(good_landmark_peaks)
         print("\tgood_landmark_peaks: ", _NN)
 
