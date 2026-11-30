@@ -7,6 +7,7 @@ Trackable and scalable Python program for high-resolution metabolomics and expos
 Asari supports LC-MS, LC-MS/MS, MS/MS, GC-MS and direct infusion (DI-MS) workflows. 
 - Fast enough to process 1000s samples on a laptop computer. 
 - Precise enough to find a compound present in a single sample. 
+- Scales to dense data, aligning m/z values by intensity gradient.
 - Annotation is separate from feature extraction, allowing flexible and modular workflows. 
 - Many modules and functions for reuse by developers and analysts.
 - Cloud friendly and AI ready. 
@@ -110,7 +111,7 @@ asari viz -i mydir/study1_<ts>
 
 ## Output
 
-`process` writes one feature table, `Feature_table.tsv`, under the result directory. All features passing signal and shape thresholds are kept, including those present in a single sample; filtering is left to users (e.g. by `snr`, `goodness_fitting`, `cSelectivity`, `detection_counts` or annotation). See [GUIDE.md](GUIDE.md#output) for the full layout.
+`process` writes one feature table, `Feature_table.tsv`, under the result directory. All features passing signal and shape thresholds are kept, including those present in a single sample; filtering is left to users (e.g. by `snr`, `goodness_fitting`, `cSelectivity`, `detection_counts` or annotation). `tic_clustering.tsv` groups samples by their total ion chromatograms, e.g. to flag blank controls. See [GUIDE.md](GUIDE.md#output) for the full layout.
 
 ## Asari suite and related projects
 

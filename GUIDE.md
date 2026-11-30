@@ -278,6 +278,7 @@ A run of `process` creates a project directory `<project_name>_<time stamp>` und
     rsvstudy_427105156
     ├── README.txt
     ├── Feature_table.tsv
+    ├── tic_clustering.tsv
     ├── pickle
     │   ├── Blank_20210803_003.pickle
     │   ├── ...
@@ -291,6 +292,8 @@ All peaks are kept in `Feature_table.tsv` if they meet signal (snr) and shape st
 That is, if a feature is only present in one sample, it will be reported,
 as we think this is important for applications like exposome and personalized medicine.
 The filtering decisions are left to end users, e.g. by `snr`, `goodness_fitting` (peak shape), `cSelectivity`, `detection_counts` or annotation.
+
+`tic_clustering.tsv` groups samples by their total ion chromatograms (shape and level), e.g. to flag blank controls or samples run by a different method, which may align poorly with study samples (`CompositeMap.tic_clustering`, reported only, not used in processing yet).
 
 With `--diagnosis True`, `_mass_grid_mapping.csv` and `cmap.pickle` (used by `asari viz`) are also written. LCMSMS and MSMS workflows write MS/MS spectra to `ms2_spectra.json` and `.msp` (or `ms2_spectra_<sample>.msp` per input file with `--cluster_ms2 F`); MSMS has no feature table.
 
@@ -310,6 +313,8 @@ Default ionization mode is `pos`. Change to `neg` if needed, by specifying `--mo
 
 Users can supply a custom parameter file `xyz.yaml`, via `--parameters xyz.yaml` in command line.
 A template YAML file can be found at `test/parameters.yaml`. All parameters and defaults are in `asari/default_parameters.py`.
+
+Parameters of m/z alignment, in the YAML file: `mz_tolerance_ppm` (default 5), `correction_tolerance_ppm` (default 1), `project_sample_number_small` (default 10; above this, the MassGrid is built by binning instead of pairwise alignment), `merge_complementary_rows` and `merge_split_features` (default True; set False to keep close MassGrid rows and their features apart).
 
 When the above methods overlap, command line arguments take priority.
 That is, commandline overwrites `xyz.yaml`, which overwrites default asari parameters in `default_parameters.py`.
@@ -388,9 +393,13 @@ Selectivity is tracked for
 
    a. The sample with the highest number of anchor mass tracks is designated as the reference sample, unless a user specifies a reference sample via input parameters. See `ext_Experiment.get_reference_sample_id`.
 
-   b. If the sample number is no more than a predefined parameter ('project_sample_number_small', default 10), this is considered a small study and a pairwise alignment is performed. When a new sample is aligned to the reference list of m/z values (initially from the reference sample), the anchor mass tracks are compared and mapped first. If there is a systematic difference greater than a preset value (default 1 ppm), all m/z values in the sample are recalibrated against the reference. Because the anchors are of higher confidence and mostly have well resolved m/z values, their alignment has less chance for errors. By completing the alignment of anchors first, the remaining m/z values (significantly fewer than the total features) do not compete against the anchors during their alignment, leading to cleaner results. See `MassGrid.build_grid_sample_wise`, `MassGrid.add_sample`.
+   b. Both alignment methods use an intensity gradient: each mass track's max height is recorded at extraction, and tracks are aligned in tiers from high to low intensity (by rank within the sample; tier size 20% of tracks per sample, within 500 to 5000, see `mass_functions.auto_gradient_step`). High intensity tracks have more accurate m/z values and are more important, so they are aligned first and define the consensus m/z; weaker tracks join later where they do not conflict. This matters most for very dense datasets (affecting less than 1 or 0.1 per cent on regular data in past experience).
 
-   c. Else, for a larger study, the mass alignment is performed by the same NN clustering method that is used in initial mass track construction. See `MassGrid.build_grid_by_centroiding`, `MassGrid.bin_track_mzs`
+   c. If the sample number is no more than a predefined parameter ('project_sample_number_small', default 10), this is considered a small study and a pairwise alignment is performed. When a new sample is aligned to the reference list of m/z values (initially from the reference sample), the anchor mass tracks are compared and mapped first. If there is a systematic difference greater than a preset value (default 1 ppm, `correction_tolerance_ppm`), estimated from at least 10 matched anchors, all m/z values in the sample are recalibrated against the reference. The remaining tracks are then mapped tier by tier, the closest m/z winning within a tier. A weak sample track (below 10% of the mapped track) within tolerance of an already mapped row joins that row as a satellite, instead of creating a near-duplicate row; its intensity is added to the mapped track in composite mass tracks and quantification (`CompositeMap.get_sample_track`). See `MassGrid.build_grid_sample_wise`, `MassGrid.add_sample`, `mass_functions.landmark_guided_gradient_mapping`.
+
+   d. Else, for a larger study, m/z values of all samples are binned. The top intensity tier is binned by the same NN clustering method used in mass track construction, establishing the bins and their consensus m/z; tracks of the following tiers join the nearest bin within tolerance if their sample is not in it yet, without changing the consensus m/z, or form new bins. Each bin (MassGrid row) holds at most one track per sample. See `MassGrid.build_grid_by_centroiding`, `MassGrid.bin_track_mzs_gradient`.
+
+   e. After either method, MassGrid rows within mz_tolerance_ppm of each other are merged if no sample has a track in more than one of them (the same ion split over two rows by different samples). See `MassGrid.merge_complementary_rows`.
 
 4. Retention time alignment
 
@@ -406,7 +415,7 @@ Selectivity is tracked for
 
    a. Now that we have established both the m/z alignment in MassGrid and RT alignment between samples, they are linked in the `CompositeMap` class.
 
-   b. Each LC-MS feature should be on a specific location on the composite map (with a consensus m/z and RT). A feature can be conceptualized as a pattern that is repeated in multiple samples. Thus, the pattern will persist and be even enhanced when the signals from multiple samples are superimposed. This concept is implemented into "composite mass tracks", where the intensity values are summed on corresponding mass tracks across all samples after RT calibration. The mass tracks are intensity vectors of the same length, based on scan numbers, after retention time alignment. See `CompositeMap.build_composite_tracks`.
+   b. Each LC-MS feature should be on a specific location on the composite map (with a consensus m/z and RT). A feature can be conceptualized as a pattern that is repeated in multiple samples. Thus, the pattern will persist and be even enhanced when the signals from multiple samples are superimposed. This concept is implemented into "composite mass tracks", where the intensity values are summed on corresponding mass tracks across all samples after RT calibration. The mass tracks are intensity vectors of the same length, based on scan numbers, after retention time alignment. Satellite tracks of a sample (3c) are added to the mapped track. See `CompositeMap.build_composite_tracks`.
 
 6. Detection of elution peaks (features)
 
@@ -430,7 +439,9 @@ Selectivity is tracked for
 
 7. Feature assignment
 
-   The elution peaks detected from composite mass tracks are stored in CompositeMap.FeatureList (they are experiment-wide features). The retention time is converted from scan numbers to seconds (see `CompositeMap.global_peak_detection`). The features have peak positions and boundaries on the composite mass tracks, which are translated to positions on the individual samples, via the RT alignment dictionaries (see `CompositeMap.extract_features_per_sample`). The sample specific peak areas (default method as the sum of all intensity values within peak boundaries) are recorded into `CompositeMap.FeatureTable`.
+   The elution peaks detected from composite mass tracks are stored in CompositeMap.FeatureList (they are experiment-wide features). The retention time is converted from scan numbers to seconds (see `CompositeMap.global_peak_detection`). The features have peak positions and boundaries on the composite mass tracks, which are translated to positions on the individual samples, via the RT alignment dictionaries (see `CompositeMap.extract_features_per_sample`). The sample specific peak areas (default method as the sum of all intensity values within peak boundaries, on the mapped track plus any satellite tracks) are recorded into `CompositeMap.FeatureTable`.
+
+   A compound can still be split over two close MassGrid rows when different samples map it to different rows, giving two features with complementary sample presence. Such features are merged if they are on different rows within mz_tolerance_ppm, each apex is within the other's peak boundaries, and no sample has signal in both; sample values and peak areas are summed. Features with signal in the same sample are kept apart, as distinct ions. See `CompositeMap.merge_split_features`.
 
 8. Data export
 
@@ -626,6 +637,10 @@ Mass tracks are superimposed to composite mass tracks, which are input to later 
 Because asari mass tracks respect mass resolution, the alignment between samples is expected to be 1:1.
 The m/z alignment functions (in asari.mass_functions) use a sort based approach, with marks of originating tracks (e.g. 1 or 2). When the delta between two adjacent m/z values from different samples is minimal and within tolerance, the two values are considered matched.
 
+Datasets can have 10K to 200K mass tracks per sample, most of them weak and dense in m/z. Matching all at once lets weak tracks compete with strong ones for the same partner. Asari aligns by intensity gradient: tracks are ranked by max height within each sample and matched in tiers from high to low (unmatched tracks stay as candidates for later tiers), so strong tracks pair first and set the consensus m/z. Within a tier, the closest m/z wins; preferring the stronger track was tested and was not better, since matching tracks differ by < 1 ppm but vary several-fold in intensity between samples. On simulated data of 50K and 200K m/z values per sample, the gradient improved recall of correct pairs from 94% to 97% and from 79% to 86%, respectively.
+
+Each MassGrid row holds one track per sample. Two tracks of a sample within tolerance of one row (they are kept apart at extraction, usually slightly over mz_tolerance_ppm apart and at different retention times) go to different rows, except a weak satellite in sample-wise alignment. The resulting close rows are handled by merging complementary rows and split features (see Algorithms, steps 3 and 7).
+
 ### Retention time calibration
 Calibration or alignment is needed as slight chromatographic shift is common.
 A set of set of unambiguous peaks are used for calibration, via LOWESS regression to a reference sample.
@@ -686,7 +701,7 @@ Asari is designed to run > 1000 samples on a laptop computer. The performance is
 - Alignment of mass tracks uses clustering in larger sample size
 - Batch, vectorized MS/MS spectral search on `.npz` indexes
 
-When a study has N (default 10) or fewer samples, the MassGrid assembly uses a slower algorithm to compensate statistical distribution.
+When a study has N (default 10) or fewer samples, the MassGrid assembly uses a slower algorithm to compensate statistical distribution. Both MassGrid methods scale to dense data: aligning 50K m/z values per sample takes about 0.2 s, 200K about 1.5 s.
 
 ## Platforms, Anaconda and Docker
 
