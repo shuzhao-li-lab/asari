@@ -12,6 +12,7 @@ from scipy import interpolate
 from scipy.ndimage import maximum_filter1d
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import pdist
+from scipy.signal import find_peaks
 from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
 from .mass_functions import (flatten_tuplelist,
@@ -70,6 +71,79 @@ def _cluster_track_ms2_worker(item, similarity_function, rt_gap, mz_tolerance, d
             method=method, similarity_threshold=similarity_threshold, score=score
         )
     return key, track
+
+
+def read_rt_standards(infile):
+    """
+    Read user supplied retention time alignment standards (spike-in compounds or chosen landmark features).
+    Table (.tsv or .csv) with columns compound, mz, rtime (seconds) or rtime_min (minutes);
+    mz and rtime are expected values, not necessarily measured in the current dataset.
+    Returns list of {'compound', 'mz', 'rtime'}, rtime in seconds; rows without valid mz or rtime are skipped.
+    """
+    df = pd.read_csv(infile, sep=None, engine='python')
+    cols = {c.strip().lower(): c for c in df.columns}
+    name_col = cols.get('compound') or cols.get('name') or df.columns[0]
+    if 'mz' not in cols or not ('rtime' in cols or 'rtime_min' in cols):
+        raise ValueError(f"RT standards table needs columns compound, mz, rtime (seconds) or rtime_min: {infile}")
+    mz = pd.to_numeric(df[cols['mz']], errors='coerce')
+    rtime = pd.to_numeric(df[cols['rtime']], errors='coerce') if 'rtime' in cols \
+        else 60 * pd.to_numeric(df[cols['rtime_min']], errors='coerce')
+    return [{'compound': str(n), 'mz': float(m), 'rtime': float(r)}
+            for n, m, r in zip(df[name_col], mz, rtime) if not (pd.isna(m) or pd.isna(r))]
+
+
+def find_peaks_in_window(intensity, rtimes, target_rtime, window, min_peak_height):
+    """
+    All elution peaks on a mass track within target_rtime +/- window (seconds),
+    height >= min_peak_height, prominence >= 1/3 of min_peak_height.
+    Returns list of {'apex': scan number, 'height', 'rtime'}.
+    """
+    intensity = np.asarray(intensity, dtype=float)
+    rtimes = np.asarray(rtimes, dtype=float)[:len(intensity)]
+    peaks, _ = find_peaks(intensity[:len(rtimes)], height=min_peak_height, prominence=min_peak_height / 3)
+    return [{'apex': int(p), 'height': float(intensity[p]), 'rtime': float(rtimes[p])}
+            for p in peaks if abs(rtimes[p] - target_rtime) <= window]
+
+
+def consensus_rtime_offset(candidate_deltas, tolerance=3.0):
+    """
+    Global offset (observed - expected rtime) supported by most standards.
+    candidate_deltas: per standard, list of deltas of its candidate peaks.
+    Each candidate delta is tried as offset; the one with most standards having a candidate within
+    tolerance seconds wins (ties: smaller |offset|), refined as median of those nearest candidates.
+    Returns (offset, number of supporting standards); (0.0, 0) without candidates.
+    """
+    all_deltas = sorted({d for ds in candidate_deltas for d in ds})
+    best = (0, 0.0)
+    for d0 in all_deltas:
+        n = sum(any(abs(d - d0) <= tolerance for d in ds) for ds in candidate_deltas)
+        if n > best[0] or (n == best[0] and abs(d0) < abs(best[1])):
+            best = (n, d0)
+    if not best[0]:
+        return 0.0, 0
+    nearest = [min(ds, key=lambda d: abs(d - best[1])) for ds in candidate_deltas
+               if ds and min(abs(d - best[1]) for d in ds) <= tolerance]
+    return float(np.median(nearest)), best[0]
+
+
+def find_peak_near_rtime(intensity, rtimes, target_rtime, window, min_peak_height):
+    """
+    Elution peak on a mass track nearest to target_rtime (seconds), within +/- window seconds,
+    with height >= min_peak_height (prominence >= 1/3 of min_peak_height).
+    Unlike landmark selection, the track may have other peaks.
+    Returns {'apex': scan number, 'height', 'rtime'} or None.
+    """
+    intensity = np.asarray(intensity, dtype=float)
+    rtimes = np.asarray(rtimes, dtype=float)[:len(intensity)]
+    peaks, props = find_peaks(intensity[:len(rtimes)], height=min_peak_height, prominence=min_peak_height / 3)
+    if not len(peaks):
+        return None
+    delta = np.abs(rtimes[peaks] - target_rtime)
+    best = int(np.argmin(delta))
+    if delta[best] > window:
+        return None
+    apex = int(peaks[best])
+    return {'apex': apex, 'height': float(intensity[apex]), 'rtime': float(rtimes[apex])}
 
 
 class MassGrid:
@@ -548,6 +622,7 @@ class CompositeMap:
 
         self.MassGrid = None                        # will be pandas DataFrame, = MassGrid.MassGrid
         self.satellite_tracks = {}                  # {sample name: {MassGrid row: [weak satellite track ids]}}
+        self.rt_standards_records = []              # user supplied RT standards found per sample, see add_rt_standards
         self.FeatureTable = None
         self.FeatureList = []
 
@@ -778,6 +853,9 @@ class CompositeMap:
             MAX_RETENTION_SHIFT = self.experiment.parameters['max_retention_shift']
 
         self.good_reference_landmark_peaks = self.set_RT_reference(cal_min_peak_height)
+        self.rt_standards_records = []
+        if self.experiment.parameters.get('rt_standards'):
+            self.good_reference_landmark_peaks = self.add_rt_standards(self.good_reference_landmark_peaks)
 
         mzDict = dict(self.MassGrid['mz'])
         mzlist = list(self.MassGrid.index)                          # this gets indices as keys, per mass track
@@ -842,6 +920,7 @@ class CompositeMap:
                           }
 
         self.composite_mass_tracks = result
+        self.export_rt_standards_report()
 
     @staticmethod
     def _get_precursors(sample, track, window):
@@ -970,17 +1049,91 @@ class CompositeMap:
         self.composite_mass_tracks = dict(results)
 
 
-    def calibrate_sample_RT_by_standards(self, sample):
+    def add_rt_standards(self, good_reference_landmark_peaks):
         """
-        Placeholder, to add RT calibration based on spike-in compound standards.
+        Add user supplied RT alignment standards (parameters['rt_standards'], see read_rt_standards)
+        to the landmark peaks of the reference sample. They are used in RT alignment the same way
+        as the landmark peaks selected by asari.
 
-        Parameters
-        ----------
-        sample:
-            this will either be a SimpleSample object for the sample containing
-            the spike-in standards.
+        Each standard is located on the MassGrid row nearest to its m/z (within mz_tolerance_ppm).
+        Candidate peaks on the reference sample track are those within rt_standards_window (seconds)
+        of the expected rtime, height >= min_peak_height; the track may have several peaks.
+        Expected rtimes may come from another run, so a global offset (observed - expected) is taken
+        as the one agreed by most standards (consensus_rtime_offset), and each standard takes the
+        candidate nearest to expected rtime + offset. Standards without candidates are skipped;
+        a standard replaces an asari landmark on the same row.
+
+        Returns updated good_reference_landmark_peaks; standards have 'rt_standard' (compound name).
         """
-        pass
+        params = self.experiment.parameters
+        standards = read_rt_standards(params['rt_standards'])
+        window = params.get('rt_standards_window', 30)
+        min_height = params['min_peak_height']
+        ppm = params['mz_tolerance_ppm']
+        ref = self.reference_sample
+        rtimes = ref.list_retention_time
+        mz = self.MassGrid['mz'].values.astype(float)
+        order = np.argsort(mz)
+        sorted_mz = mz[order]
+
+        # candidate peaks per standard: on the MassGrid row nearest to its m/z, within window of expected rtime
+        candidates = {}
+        for std in standards:
+            k = int(np.searchsorted(sorted_mz, std['mz']))
+            near = [i for i in (k - 1, k) if 0 <= i < len(sorted_mz)]
+            if not near:
+                continue
+            i = min(near, key=lambda i: abs(sorted_mz[i] - std['mz']))
+            if abs(sorted_mz[i] - std['mz']) > std['mz'] * ppm * 0.000001:
+                continue
+            row = int(order[i])
+            track_id = self.MassGrid[ref.name][row]
+            if pd.isna(track_id):
+                continue
+            peaks = find_peaks_in_window(ref.list_mass_tracks[int(track_id)]['intensity'], rtimes,
+                                         std['rtime'], window, min_height)
+            for peak in peaks:
+                peak.update({'ref_id_num': row, 'rt_standard': std['compound']})
+            if peaks:
+                candidates[std['compound']] = peaks
+        # expected rtimes may come from another run: global offset agreed by most standards,
+        # then each standard takes the candidate peak nearest to expected rtime + offset
+        offset, n_support = consensus_rtime_offset(
+            [[p['rtime'] - s['rtime'] for p in candidates.get(s['compound'], [])] for s in standards])
+        found = {}
+        for std in standards:
+            if std['compound'] in candidates:
+                found[std['compound']] = min(candidates[std['compound']],
+                                             key=lambda p: abs(p['rtime'] - std['rtime'] - offset))
+
+        for std in standards:
+            peak = found.get(std['compound'])
+            self.rt_standards_records.append({
+                'compound': std['compound'], 'mz': std['mz'], 'expected_rtime': std['rtime'],
+                'sample': ref.name, 'is_reference': True, 'found': bool(peak),
+                'rtime': peak['rtime'] if peak else None, 'height': peak['height'] if peak else None,
+                'massgrid_row': peak['ref_id_num'] if peak else None})
+        std_rows = {p['ref_id_num'] for p in found.values()}
+        kept = [p for p in good_reference_landmark_peaks if p['ref_id_num'] not in std_rows]
+        print(f"RT standards: {len(found)} of {len(standards)} found in reference sample {ref.name} "
+              f"(offset to expected rtime {offset:.1f} s, agreed by {n_support}); "
+              f"{len(good_reference_landmark_peaks) - len(kept)} asari landmarks replaced on the same rows.")
+        result = kept + list(found.values())
+        self.reference_sample.rt_landmarks = [p['apex'] for p in result]
+        return result
+
+    def export_rt_standards_report(self):
+        """Write rt_standards_report.tsv: each RT standard in each sample, found or not, observed rtime and height."""
+        if not getattr(self, 'rt_standards_records', None):
+            return
+        outfile = os.path.join(self.experiment.parameters['outdir'], 'rt_standards_report.tsv')
+        df = pd.DataFrame(self.rt_standards_records)
+        df['delta_expected'] = (df['rtime'] - df['expected_rtime']).round(2)
+        df.to_csv(outfile, sep='\t', index=False)
+        per_sample = df[~df['is_reference']].groupby('sample')['found'].sum()
+        if len(per_sample):
+            print(f"RT standards found per sample: median {per_sample.median():.0f}, "
+                  f"min {per_sample.min()} ({per_sample.idxmin()}); report in {outfile}.")
 
 
     def calibrate_sample_RT(self,
@@ -1037,21 +1190,36 @@ class CompositeMap:
                                 p['ref_id_num']] for p in
                                 self.good_reference_landmark_peaks] # contains NaN
         good_landmark_peaks, selected_reference_landmark_peaks = [], []
+        ref_rtimes = self.reference_sample.list_retention_time
         for jj in range(len(self.good_reference_landmark_peaks)):
             ii = candidate_landmarks[jj]
-            if not pd.isna(ii):
+            ref_peak = self.good_reference_landmark_peaks[jj]
+            if 'rt_standard' in ref_peak:
+                # user supplied standard: peak nearest to the reference apex, other peaks allowed
+                Upeak = None
+                if not pd.isna(ii):
+                    ii = int(ii)
+                    Upeak = find_peak_near_rtime(list_mass_tracks[ii]['intensity'], sample.list_retention_time,
+                                ref_rtimes[ref_peak['apex']], self.experiment.parameters.get('rt_standards_window', 30),
+                                self.experiment.parameters['min_peak_height'])
+                self.rt_standards_records.append({
+                    'compound': ref_peak['rt_standard'], 'sample': sample.name, 'is_reference': False,
+                    'found': bool(Upeak), 'rtime': Upeak['rtime'] if Upeak else None,
+                    'height': Upeak['height'] if Upeak else None, 'massgrid_row': ref_peak['ref_id_num']})
+            elif not pd.isna(ii):
                 ii = int(ii)
                 this_mass_track = list_mass_tracks[ii]
                 Upeak = quick_detect_unique_elution_peak(this_mass_track['intensity'],
                             min_peak_height=cal_min_peak_height,
                             min_fwhm=3, min_prominence_threshold_ratio=0.2)
-
-                if Upeak:
-                    scan_no_delta = Upeak['apex'] - self.good_reference_landmark_peaks[jj]['apex']
-                    if abs(scan_no_delta) < MAX_RETENTION_SHIFT:
-                        Upeak.update({'ref_id_num': ii})
-                        good_landmark_peaks.append(Upeak)
-                        selected_reference_landmark_peaks.append(self.good_reference_landmark_peaks[jj])
+            else:
+                Upeak = None
+            if Upeak:
+                scan_no_delta = Upeak['apex'] - ref_peak['apex']
+                if abs(scan_no_delta) < MAX_RETENTION_SHIFT:
+                    Upeak.update({'ref_id_num': ii})
+                    good_landmark_peaks.append(Upeak)
+                    selected_reference_landmark_peaks.append(ref_peak)
 
         _NN = len(good_landmark_peaks)
         print("\tgood_landmark_peaks: ", _NN)

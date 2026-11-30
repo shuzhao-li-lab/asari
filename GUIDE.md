@@ -293,6 +293,8 @@ That is, if a feature is only present in one sample, it will be reported,
 as we think this is important for applications like exposome and personalized medicine.
 The filtering decisions are left to end users, e.g. by `snr`, `goodness_fitting` (peak shape), `cSelectivity`, `detection_counts` or annotation.
 
+With `--rt_standards`, `rt_standards_report.tsv` reports each RT alignment standard in each sample: found or not, observed rtime, height and difference to the expected rtime.
+
 `tic_clustering.tsv` groups samples by their total ion chromatograms (shape and level), e.g. to flag blank controls or samples run by a different method, which may align poorly with study samples (`CompositeMap.tic_clustering`, reported only, not used in processing yet).
 
 With `--diagnosis True`, `_mass_grid_mapping.csv` and `cmap.pickle` (used by `asari viz`) are also written. LCMSMS and MSMS workflows write MS/MS spectra to `ms2_spectra.json` and `.msp` (or `ms2_spectra_<sample>.msp` per input file with `--cluster_ms2 F`); MSMS has no feature table.
@@ -314,7 +316,7 @@ Default ionization mode is `pos`. Change to `neg` if needed, by specifying `--mo
 Users can supply a custom parameter file `xyz.yaml`, via `--parameters xyz.yaml` in command line.
 A template YAML file can be found at `test/parameters.yaml`. All parameters and defaults are in `asari/default_parameters.py`.
 
-Parameters of m/z alignment, in the YAML file: `mz_tolerance_ppm` (default 5), `correction_tolerance_ppm` (default 1), `project_sample_number_small` (default 10; above this, the MassGrid is built by binning instead of pairwise alignment), `merge_complementary_rows` and `merge_split_features` (default True; set False to keep close MassGrid rows and their features apart).
+Parameters of m/z alignment, in the YAML file: `mz_tolerance_ppm` (default 5), `correction_tolerance_ppm` (default 1), `project_sample_number_small` (default 10; above this, the MassGrid is built by binning instead of pairwise alignment), `merge_complementary_rows` and `merge_split_features` (default True; set False to keep close MassGrid rows and their features apart). RT alignment: `rt_standards` (table of standards, or `--rt_standards`), `rt_standards_window` (seconds, default 30), `cal_min_peak_height` (landmark peaks selected by asari), `peak_number_rt_calibration` (minimal number of landmark peaks, including standards, default 20).
 
 When the above methods overlap, command line arguments take priority.
 That is, commandline overwrites `xyz.yaml`, which overwrites default asari parameters in `default_parameters.py`.
@@ -410,6 +412,8 @@ Selectivity is tracked for
    c. Perform a LOWESS (Locally Weighted Scatterplot Smoothing) regression to obtain a function to describe the relationship of the RT values between good_landmark_peaks and selected_reference_landmark_peaks. To prevent spurious results from the regression, we add 10% extension out of both ends as boundaries that the regression must converge to. In practice, the function extrapolates to a dictionary to map all scan numbers between the current sample and the reference sample. The dictionary skips numbers that are identical between the two samples to save memory and computing. The resulting "rt_cal_dict" is a correspondence between sample_rt_numbers and reference_rt_numbers. See `chromatograms.rt_lowess_calibration`
 
    d. Loop through all remaining samples to obtain the RT calibration function (rt_cal_dict) per sample.
+
+   e. Optional user supplied RT alignment standards, e.g. spike-in compounds or chosen landmark features (`--rt_standards`, a .tsv or .csv table with columns compound, mz, rtime in seconds or rtime_min in minutes). The m/z and rtime are expected values, e.g. from another run, and the standards are searched in the data: on the MassGrid row nearest to each m/z (within mz_tolerance_ppm), candidate peaks of the reference sample within `rt_standards_window` (default 30 s) of the expected rtime, height >= min_peak_height. As expected rtimes may be offset as a whole, a global offset agreed by most standards is estimated first, and each standard takes the candidate nearest to its expected rtime plus offset. In each sample, a standard is the peak nearest to its reference apex within the window. Other peaks are allowed on the track, unlike asari's own landmark peaks. Found standards are used in the LOWESS regression the same way as asari's landmark peaks (replacing an asari landmark on the same MassGrid row), so samples without enough landmark peaks can be aligned by standards. Standards not found are skipped. `rt_standards_report.tsv` lists each standard in each sample. See `CompositeMap.add_rt_standards`.
 
 5. Building the composite map
 

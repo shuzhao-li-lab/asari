@@ -56,6 +56,8 @@ PARAMETERS = {
     'debug_rtime_align': False,         # to plot RT alignment diagnostics
     'drop_unaligned_samples': False,    # Drop samples that fail RT alignment from composite map
     'rtime_tolerance': 50,              # feature rtime shift threshold under 10 seconds; or 10% of rtime
+    'rt_standards': None,               # table of RT alignment standards (compound, mz, rtime or rtime_min), see --rt_standards
+    'rt_standards_window': 30,          # seconds, search window around expected rtime of RT standards
     'cal_min_peak_height': 100000,      # minimal peak height required for peaks used for RT calibration
     'peak_number_rt_calibration': 20,   # minimal number of selected high-quality peaks required for RT calibration.
                                         # Samples with fewer selected peaks are dropped out.

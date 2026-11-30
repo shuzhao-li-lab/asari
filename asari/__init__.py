@@ -1,6 +1,6 @@
 """Asari, trackable and scalable Python program for high-resolution metabolomics data processing."""
 
-__version__ = "2.1.3"
+__version__ = "2.1.5"
 
 from . import annotate
 from . import chromatograms

@@ -38,7 +38,7 @@ asari peek -i mydir/sample1.mzML             # inspect a single file
 asari process -i mydir/project_dir           # LC-MS feature extraction (default workflow)
 ```
 
-Common options: `-i/--input` (directory of mzML files, or a file; `--files` for a text list of mzML paths), `-o/--output` (default: current directory), `-j/--project` (project name), `--mode pos|neg`, `--workflow`, `-p` (parameter YAML file; template at `test/parameters.yaml`).
+Common options: `-i/--input` (directory of mzML files, or a file; `--files` for a text list of mzML paths), `-o/--output` (default: current directory), `-j/--project` (project name), `--mode pos|neg`, `--workflow`, `-p` (parameter YAML file; template at `test/parameters.yaml`), `--rt_standards` (table of RT alignment standards: compound, mz, rtime or rtime_min).
 Every run writes a time-stamped result directory, e.g. `<project>_<time stamp>/` for `process`, `<project>_annotation_<time stamp>/` for `annotate`, with a `project.json` recording all parameters.
 
 ## Workflows and subcommands

@@ -394,6 +394,9 @@ def update_params_from_CLI(parameters, args, debug_print=False):
     else:
         debug_print(to_print=f"Using default drop_unaligned_samples: {parameters['drop_unaligned_samples']}")
 
+    if args.rt_standards:
+        parameters['rt_standards'] = args.rt_standards
+        debug_print(to_print=f"Setting rt_standards to: {parameters['rt_standards']}")
     # GC parameters
     if args.kovats:
         parameters['kovats'] = args.kovats
@@ -452,6 +455,8 @@ def update_params_from_CLI(parameters, args, debug_print=False):
         print(f"Workflow {parameters['workflow']} is run as {workflow}.")
         parameters['workflow'] = workflow
     debug_print(to_print=f"Using workflow {parameters['workflow']}")
+    if parameters.get('rt_standards'):
+        validate_rt_standards_file(parameters['rt_standards'])
     if parameters.get('kovats'):
         validate_kovats_file(parameters['kovats'])
         if parameters.get('workflow') != 'GC':
@@ -549,6 +554,11 @@ def build_parser():
     parser.add_argument('--drop_unaligned_samples',
             help='Drop samples that fail RT alignment from composite map., recommend true for data mining')
 
+    parser.add_argument('--rt_standards', type=str,
+            help='Table (.tsv/.csv) of RT alignment standards, e.g. spike-in compounds or chosen landmark features, '
+                 'columns: compound, mz, rtime (seconds) or rtime_min. Expected values; standards are searched in the data '
+                 '(within mz_tolerance_ppm and rt_standards_window, default 30 s) and used with asari landmark peaks '
+                 'in RT alignment; see rt_standards_report.tsv.')
     parser.add_argument('--kovats', type=str,
             help='Kovats standards tsv file (columns: Kovats index, measured time in minutes) '
                  'to convert retention time to retention index (RI). '
@@ -616,6 +626,15 @@ def run_asari(parameters, args=None):
         list_workflows(parameters, args)
     else:
         print(f"Expecting one of the subcommands: {SUBCOMMANDS}.")
+
+def validate_rt_standards_file(rt_standards_file):
+    """Check the RT standards table exists and has compound, mz, rtime (or rtime_min) with at least 1 valid row."""
+    from .constructors import read_rt_standards
+    assert os.path.isfile(rt_standards_file), f"RT standards file not found: {rt_standards_file}"
+    standards = read_rt_standards(rt_standards_file)
+    assert standards, f"No valid rows (compound, mz, rtime) in RT standards file: {rt_standards_file}"
+    print(f"Using {len(standards)} RT standards from {rt_standards_file}.")
+
 
 def validate_kovats_file(kovats_file):
     """Check that the Kovats standards file can be read and fitted, before long processing."""

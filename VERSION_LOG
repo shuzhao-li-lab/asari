@@ -1,3 +1,18 @@
+v2.1.4 -> v2.1.5
+    process --rt_standards: user supplied RT alignment standards (spike-in compounds or chosen landmark features),
+        table of compound, mz, rtime (seconds) or rtime_min, as expected values. Located in the reference sample
+        (MassGrid row by m/z; peaks within rt_standards_window, default 30 s, height >= min_peak_height; global
+        offset agreed by most standards), then in each sample; used with asari landmark peaks in LOWESS RT
+        alignment, so samples without enough landmarks can be aligned by standards. rt_standards_report.tsv.
+
+v2.1.3 -> v2.1.4
+    join (composite_table_merge): m/z alignment of feature tables by landmark_guided_gradient_mapping,
+        track intensity as max feature peak_area per mass track; uses mz_tolerance_ppm and
+        correction_tolerance_ppm from parameters (was 5 ppm fixed); no satellites. Faster on dense tables
+        (old dict mapping was quadratic, e.g. 6 s vs 0.04 s for 20K tracks per table).
+    Removed unused mass_paired_dict_mapping, complete_mass_paired_dict_mapping, landmark_guided_dict_mapping
+        (the latter misindexed anchors after m/z correction).
+
 v2.1.1 -> v2.1.3
     m/z alignment (MassGrid) by intensity gradient, for datasets of 10K-50K+ mass tracks per sample:
         track_max_intensity (max height per track) recorded in sample registry.
