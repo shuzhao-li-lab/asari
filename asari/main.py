@@ -184,10 +184,11 @@ def update_params_from_CLI(parameters, args, debug_print=False):
 
     # update parameters from user specified yaml or json file
     if args.parameters:
-        content = open(args.parameters).read()
-        # can be yaml
+        with open(args.parameters) as f:
+            content = f.read()
+        # can be yaml; safe_load allows only plain data types (no Python objects or code)
         try:
-            new_parameters = yaml.load(content, Loader=yaml.Loader)
+            new_parameters = yaml.safe_load(content) or {}      # empty file -> no changes
         except yaml.YAMLError:
             # can be json
             try:

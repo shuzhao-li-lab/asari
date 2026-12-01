@@ -6,6 +6,9 @@ v2.1.5 -> v2.1.6
     README.txt in result directories of process, deconvolute, annotate and join (was process only), text per
         subcommand (default_parameters.README_DOCS, utils.write_readme): result layout by workflow, algorithm
         or option, and citation of Li et al. 2023 (Nature Communications 14, 4113).
+    Parameter files (-p) parsed by yaml.safe_load (was yaml.Loader, which could construct Python objects
+        and run code from a YAML tag); plain YAML and JSON parameter files are unchanged. An empty parameter
+        file leaves the defaults unchanged (was a TypeError).
 
 v2.1.4 -> v2.1.5
     process --rt_standards: user supplied RT alignment standards (spike-in compounds or chosen landmark features),
