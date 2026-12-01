@@ -152,7 +152,6 @@ def tic_cluster_samples(registry, sample_ids, reference_sample_id, outdir,
     """
     Group samples by their total ion chromatograms (TIC), to tell apart sample types such as
     blank controls, QC and study samples, which may align poorly when processed together.
-    Test step: groups are reported, not yet used in processing.
 
     Each sample's TIC (sample_registry 'tic', per MS1 scan) is averaged in n_bins retention time bins
     over the RT range shared by all samples, with the run start and end trimmed by `trim` (fraction),
