@@ -29,7 +29,7 @@ from .mass_functions import (flatten_tuplelist,
 from .experiment import ext_Experiment
 from .constructors import (CompositeMap, MassGrid)
 from .tools.file_io import read_features_from_asari_table
-from .utils import NpEncoder
+from .utils import NpEncoder, write_readme
 
 
 def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='stop'):
@@ -345,6 +345,7 @@ def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='st
         O.write(s)
 
     # export parameters
+    write_readme(outdir, 'join')
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         json.dump(parameters, f, ensure_ascii=False, indent=2)
 
@@ -764,6 +765,7 @@ def join_tables_rtmz(file_list_paths, parameters):
         os.path.join(outdir, 'join_rtmz_record.tsv'), sep='\t', index=False)
     desc = dict(parameters, run='join', join_algorithm='rtmz', join_tables=[t['path'] for t in tables],
                 rt_matched_by=rt_label)
+    write_readme(outdir, 'join')
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         json.dump(desc, f, ensure_ascii=False, indent=2, cls=NpEncoder)
     print(f"\nJoined feature table ({len(out)} features x {len(sample_cols)} samples) written to {outfile}.")
@@ -1076,6 +1078,7 @@ def combine_gc_annotations(file_list_paths, parameters):
     with open(json_output_file, 'w', encoding='utf-8') as O:
         json.dump(json_export, O, ensure_ascii=False, cls=NpEncoder)
     parameters['join_sources'] = json_files
+    write_readme(outdir, 'join')
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         json.dump(parameters, f, ensure_ascii=False, indent=2, cls=NpEncoder)
 
@@ -1528,6 +1531,7 @@ def combine_lc_annotations(file_list_paths, parameters):
 
     parameters['join_sources'] = [S['dir'] for S in sources]
     parameters['process_dir'] = reference['dir']
+    write_readme(outdir, 'join')
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         json.dump(parameters, f, ensure_ascii=False, indent=2, cls=NpEncoder)
 

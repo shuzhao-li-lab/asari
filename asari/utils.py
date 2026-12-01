@@ -67,6 +67,13 @@ def bulk_process(command, arguments, jobs_per_worker=False):
         return client.starmap(command, [(arg,) for arg in arguments])
 
 
+def write_readme(outdir, subcommand):
+    """Write README.txt in a result directory, text by subcommand (process, deconvolute, annotate, join)."""
+    from .default_parameters import README_DOCS
+    with open(os.path.join(outdir, 'README.txt'), 'w', encoding='utf-8') as f:
+        f.write(README_DOCS[subcommand])
+
+
 def download_and_unzip_to_pkg_resources(url, package, subdir="data"):
     """Downloads a ZIP archive from a URL and extracts it into a package's resource directory."""
     print("HERE")

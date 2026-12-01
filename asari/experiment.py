@@ -10,9 +10,8 @@ import pickle
 import numpy as np
 from functools import partial
 
-from .default_parameters import readme_doc_str
 from .constructors import CompositeMap, _cluster_track_ms2_worker
-from .utils import NpEncoder, bulk_process
+from .utils import NpEncoder, bulk_process, write_readme
 from .tools.ms2 import json_ms2_to_msp, group_ms2_by_precursor
 
 if not sys.warnoptions:
@@ -456,9 +455,7 @@ class ext_Experiment:
 
     def export_readme(self):
         """
-        Export a REAME.txt file as simple instruction to end users.
+        Export a README.txt file as simple instruction to end users.
         """
-        outfile = os.path.join(self.parameters['outdir'], 'README.txt')
-        with open(outfile, 'w', encoding='utf-8') as f:
-            f.write(readme_doc_str)
+        write_readme(self.parameters['outdir'], 'process')
 

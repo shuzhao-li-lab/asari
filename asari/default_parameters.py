@@ -175,18 +175,150 @@ extended_adducts = [(1.0078, 'H'),
 ]
 
 
-# to include in export for end users
-# process output; will add annotate output
-readme_doc_str = """
-The feature table is `Feature_table.tsv`. 
+# README.txt in result directories, one per subcommand (README_DOCS), written by utils.write_readme
+README_FOOTER = """
 
-All peaks are kept if they meet signal (snr) and shape standards 
-(part of input parameters but default values are fine for most people). 
-The filtering decisions are left to end users, 
+Citation
+--------
+
+Li, S., Siddiqa, A., Thapa, M. et al. Trackable and scalable LC-MS metabolomics data
+processing using asari. Nature Communications 14, 4113 (2023).
+https://doi.org/10.1038/s41467-023-39889-1
+
+Please refer to https://github.com/shuzhao-li/asari for details (README.md, GUIDE.md), 
+report bugs or request features.
+"""
+
+readme_doc_str = """
+Asari processing result (asari process)
+=======================================
+
+The feature table is `Feature_table.tsv`.
+
+All peaks are kept if they meet signal (snr) and shape standards
+(part of input parameters but default values are fine for most people).
+That is, a feature present in only one sample is reported.
+The filtering decisions are left to end users,
 e.g. by snr, goodness_fitting (peak shape), cSelectivity, detection_counts or annotation.
+Sample intensities are integers (peak area by default).
 
 The processing parameters and history are in `project.json`.
 
-Please refer to https://github.com/shuzhao-li-lab/asari for details, 
-report bugs or request features.
-"""
+
+Result layout
+-------------
+
+All workflows (LC, GC, LCMSMS, DIMS):
+    README.txt                  this file
+    Feature_table.tsv           features x samples; columns id_number, mz, rtime,
+                                rtime_left_base, rtime_right_base, parent_masstrack_id,
+                                peak_area, cSelectivity, goodness_fitting, snr,
+                                detection_counts, then one column per sample
+    tic_clustering.tsv          sample groups by total ion chromatogram (shape and level),
+                                e.g. to flag blank controls
+    project.json                parameters, samples and processing record
+    pickle/                     intermediate mass tracks, removed after processing
+                                unless keep_intermediates is True
+
+By workflow:
+    LC (default)    as above.
+    GC              with --kovats, an RI (retention index) column after detection_counts.
+    LCMSMS          MS/MS spectra, clustered: ms2_spectra.json and ms2_spectra.msp;
+                    per input file with --cluster_ms2 F: ms2_spectra_<sample>.msp.
+                    With --precursor_features T, features are MS/MS precursors with
+                    MS1 peak height, without elution peak detection.
+    MSMS            MS/MS spectra only, as LCMSMS, with README.txt and project.json;
+                    no feature table or tic_clustering.tsv.
+    DIMS            max intensity per mass track; no RT alignment or peak detection.
+
+By option:
+    --rt_standards          rt_standards_report.tsv, each standard in each sample
+                            (found, observed rtime, height, difference to expected rtime).
+    --process_by_groups T   samples grouped by TIC; Feature_table.tsv has the largest group
+                            and the groups joined to it; Feature_table_group_<k>.tsv for
+                            groups whose RT alignment failed; sample_groups.tsv lists
+                            groups, reference samples and join status.
+                            Per group results in groups/group_<k>/ with --diagnosis True.
+    --diagnosis True        _mass_grid_mapping.csv and cmap.pickle, for `asari viz`.
+
+Next steps: `asari deconvolute`, `asari annotate` and `asari join` take this directory
+or Feature_table.tsv as input, and write their own time-stamped result directories.
+""" + README_FOOTER
+
+README_DECONVOLUTE = """
+Asari deconvolution result (asari deconvolute)
+==============================================
+
+Deconvolution groups features of a feature table (from `asari process`)
+into empirical compounds (LC) or pseudospectra (GC).
+Parameters and input files are in `project.json`.
+
+Result layout, by workflow:
+    LC, LCMSMS  khipu deconvolution: isotopes, adducts and fragments of the same compound
+                <project>_list_khipus.json   empirical compounds (khipus) with member features
+                <project>_list_khipus.tsv    the same as a table, one feature per row
+                With --check_isotope_ratio, isotope abundance ratios are checked.
+    GC          pseudospectra by co-elution (--deconvolution_algorithm hcl, adap or nmf),
+                with RI if the feature table has an RI column or --kovats is given
+                <project>_denovo_pseudospectra.json and .msp
+
+Next steps: the LC result is used as `asari annotate --preannotation <this directory>`;
+the GC pseudospectra can be annotated by `asari annotate --workflow GC --search_algorithm forward`.
+""" + README_FOOTER
+
+README_ANNOTATE = """
+Asari annotation result (asari annotate)
+========================================
+
+Annotation of features or spectra against a compound database or spectral library (--db).
+Parameters, input files and database are in `project.json`.
+All matches passing thresholds are kept; curation is left to users,
+e.g. by score, number of sources or by combining results with `asari join --join_algorithm annotation_combine`.
+
+Result layout, by workflow:
+    LC          MS1 search by m/z (--search_algorithm mz) or m/z and rtime (rtmz),
+                optionally on empirical compounds from `asari deconvolute` (--preannotation)
+                Features_<project>.tsv               features with matched compounds
+                Annotated_features_<project>.json    the same with full match details
+    LCMSMS, MSMS
+                MS/MS spectra (from `asari process`) searched against an MS/MS library
+                <project>_MS2_annotation.tsv and .json
+                (LCMSMS with --search_algorithm mz or rtmz is run as LC above)
+    GC          spectral matching of pseudospectra to a GC-MS library
+                (reverse search by default, or forward)
+                empCpds_<project>.tsv                annotated empirical compounds
+                Features_<project>.tsv               features with annotations
+                Annotated_pseudospectra_<project>.json and .msp
+                mirrorplots/                         PDF mirror plots, with --mirror_plot T
+
+GC and LCMSMS/MSMS results can be viewed by `asari viz -i <this directory>`.
+""" + README_FOOTER
+
+README_JOIN = """
+Asari join result (asari join)
+==============================
+
+Joined results of multiple asari runs, by --join_algorithm.
+Parameters and input tables or directories are in `project.json`.
+
+Result layout, by algorithm:
+    composite_table_merge (default)
+                feature tables aligned by m/z and RT, simulating full feature detection
+                asari_join_result.tsv     joined features, with member features of each table
+                failed_features.log       joined features without valid members
+                skipped_tables.tsv        tables left out for failed RT alignment
+                                          (with --join_on_rt_failure skip)
+    rtmz        features matched by m/z and rtime (RI for GC-MS), brute force
+                Feature_table.tsv         asari format, RI column for GC
+                join_rtmz_record.tsv      feature IDs of each table per joined feature
+    annotation_combine
+                annotation results combined by compound identity
+                GC: empCpds_<project>.tsv, Features_<project>.tsv,
+                    Annotated_pseudospectra_<project>.json and .msp
+                LC, LCMSMS: Features_<project>.tsv, Annotated_features_<project>.json
+                    (MS1 features with MS1 and MS/MS annotations);
+                    <project>_MS2_annotation.tsv and .json (all MS/MS annotations)
+""" + README_FOOTER
+
+README_DOCS = {'process': readme_doc_str, 'deconvolute': README_DECONVOLUTE,
+               'annotate': README_ANNOTATE, 'join': README_JOIN}

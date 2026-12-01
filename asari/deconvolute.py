@@ -10,7 +10,7 @@ import time
 from khipu.extended import (peaklist_to_khipu_list, export_empCpd_khipu_list, export_khipu_table)
 from khipu.parameters import default_isotope_patterns, normalize_workflow
 from khipu.utils import make_peak_dict
-from .utils import NpEncoder
+from .utils import NpEncoder, write_readme
 from .tools.file_io import read_features_from_asari_table
 from .gc_deconvolution import *
 from .default_parameters import (
@@ -44,6 +44,7 @@ def deconvolute_project(infile, parameters):
     else:
        print("deconvolute applies to LC, LCMSMS or GC workflow.")
 
+    write_readme(outdir, 'deconvolute')
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         json.dump(parameters, f, cls=NpEncoder, ensure_ascii=False, indent=2)
 

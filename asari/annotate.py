@@ -28,7 +28,7 @@ from pathvalidate import sanitize_filename
 
 from . import db
 from .default_parameters import (PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg)
-from .utils import NpEncoder, is_extended_modification
+from .utils import NpEncoder, is_extended_modification, write_readme
 from .tools.file_io import read_features_from_asari_table
 from .tools.match_features import list_match_lcms_features
 from .mass_functions import all_mass_paired_mapping
@@ -85,6 +85,7 @@ def annotate_project(infile, parameters):
         ANN.annotate_spectra(infile)
 
     # recording project parameters as meta data
+    write_readme(outdir, 'annotate')
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         json.dump(parameters, f, cls=NpEncoder, ensure_ascii=False, indent=2)
 
