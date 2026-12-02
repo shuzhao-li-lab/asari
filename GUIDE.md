@@ -9,6 +9,7 @@ For installation and a quick start with the table of workflows, see [README.md](
 - [GC-MS](#gc-ms)
 - [LC-MS/MS and MS/MS](#lc-msms-and-msms)
 - [DI-MS](#di-ms)
+- [Processing by sample groups](#processing-by-sample-groups)
 - [Joining results](#joining-results)
 - [Dashboard](#dashboard)
 - [Output](#output)
@@ -310,7 +311,7 @@ The filtering decisions are left to end users, e.g. by `snr`, `goodness_fitting`
 
 With `--rt_standards`, `rt_standards_report.tsv` reports each RT alignment standard in each sample: found or not, observed rtime, height and difference to the expected rtime.
 
-`tic_clustering.tsv` groups samples by their total ion chromatograms (shape and level), e.g. to flag blank controls or samples run by a different method, which may align poorly with study samples (`CompositeMap.tic_clustering`, reported only, not used in processing yet).
+`tic_clustering.tsv` groups samples by their total ion chromatograms (shape and level), e.g. to flag blank controls or samples run by a different method, which may align poorly with study samples (`constructors.tic_cluster_samples`). The groups are reported in every run, and used in processing only with `--process_by_groups T` (see [Processing by sample groups](#processing-by-sample-groups)).
 
 With `--diagnosis True`, `_mass_grid_mapping.csv` and `cmap.pickle` (used by `asari viz`) are also written. LCMSMS and MSMS workflows write MS/MS spectra to `ms2_spectra.json` and `.msp` (or `ms2_spectra_<sample>.msp` per input file with `--cluster_ms2 F`); MSMS has no feature table.
 
@@ -320,7 +321,7 @@ An example feature table (from an earlier version, filtered as the then preferre
 The `pickle` folder keeps intermediate files during processing.
 They are removed after the processing by default, to save disk space; set `keep_intermediates: True` in a parameter file (`-p`) to keep them.
 
-Other subcommands write to `<project>_deconvolution_<time stamp>/`, `<project>_annotation_<time stamp>/`, `join_<project>_<time stamp>/` or `<project>_annotation_combine_<time stamp>/`, each with a `project.json` recording parameters.
+Other subcommands write to `<project>_deconvolution_<time stamp>/`, `<project>_annotation_<time stamp>/`, `join_<project>_<time stamp>/` or `<project>_annotation_combine_<time stamp>/`, each with a `project.json` recording parameters and a `README.txt` describing the result files of that subcommand, by workflow or algorithm, with the citation.
 
 ## Parameters
 
@@ -392,9 +393,9 @@ Selectivity is tracked for
 
 2. Mass track construction for each sample; see `chromatograms.extract_massTracks_`.
 
-   a. Get all MS1 spectra from a data file, as a list of [(m/z, scan number, intensity), ...]. Index to a dictionary by int(mz * 1000) for efficient retrieval. This is an mzTree.
+   a. Read all MS1 spectra of a data file in one pass, keeping data points above min_intensity in three flat NumPy arrays: m/z, scan number (int32) and intensity (float32). The total ion chromatogram (TIC) per scan and MS/MS spectra are recorded in the same pass. All later steps are vectorized on these arrays (since 2.1.0; 2.5-3.5x faster than the earlier dictionary of int(mz * 1000), with identical mass tracks).
 
-   b. Create a list of data bins from mzTree. Each bin starts with a value in the mzTree, which has a m/z range around 0.001 and is filtered by minimal required scan number. If two bins are adjacent by 0.001 or within tolerance ppm, they are merged. See `chromatograms.get_thousandth_bins_array`.
+   b. Sort the data points by m/z and cut them into bins of about 0.001 m/z. Bins adjacent by 0.001 or within tolerance ppm are merged, and a bin is kept only if it has min_timepoints consecutive scans and reaches min_peak_height. See `chromatograms.get_thousandth_bins_array`.
 
    c. Build mass tracks per data bin. If the m/z range in a data bin is within 2 x tolerance ppm, the bin leads to a single mass track.
 
@@ -404,7 +405,7 @@ Selectivity is tracked for
 
    d. Establish anchor mass tracks by finding m/z differences that match to either 13C/12C isotopes or Na/H adducts. These anchors are considered of higher confidence and prioritized in m/z alignment.
 
-   e. For all samples, use parallel processing; See `process.batch_EIC_from_samples_`.
+   e. For all samples, use parallel processing; See `process.batch_EIC_from_samples_`. The mass tracks of each sample are stored sparse (nonzero intensities only, about 5x smaller), in the on-disk cache or in memory, and decoded to full-length arrays when used; see [Mass Tracks](#mass-tracks).
 
 3. Alignment of mass tracks across samples, resulting in the MassGrid; See `CompositeMap.construct_mass_grid`.
 
@@ -525,10 +526,13 @@ but that creates complexity in m/z alignment and searches, and we avoid that in 
 
 **MassTrack using full RT range np.array**
 Since version 1.5, the massTrack format was changed from ( mz, rtlist, intensities ) to ( mz, intensity_track ).
-intensity_track is np.array(full RT length).
-This increases storage for processed samples, but simplifies
+intensity_track is np.array(full RT length), float32.
+This simplifies
 i) CMAP construction, and
 ii) RT index switching btw peak detection functions and others.
+
+**Sparse storage**
+Since version 2.1.0, the mass tracks of a sample are stored sparse, in the on-disk cache (`database_mode: ondisk`) and in memory mode: all tracks are packed into three arrays, offsets per track, scan index (uint16 if a sample has up to 65,536 scans) and nonzero intensity values, with other track fields kept as they are. This is about 5x smaller than dense tracks and fast to pickle. Tracks are decoded to full RT length arrays on access, in chunks of 1000 tracks to limit peak memory. Caches written by earlier versions still load. See `samples.encode_mass_tracks`, `samples.decode_mass_tracks`.
 
 ### Peaks
 Example peak format:
@@ -707,9 +711,9 @@ The former is efficient pair-wise matching for asari mass tracks when multiple m
 because asari does not allow ambiguous mass tracks within a data file.
 
 ### Multi-core processing
-Python classes are not easy for parallal computing. Therefore, we use JSON and individual functions to facilitate multiprocessing.
-Currently (version 1.10), two steps are parallel computed: extraction of mass tracks and peak detection.
-The m/z alignment (in MassGrid) and RT alignment are using single CPU core.
+Python classes are not easy for parallel computing. Therefore, we use JSON and individual functions to facilitate multiprocessing.
+Two steps are parallel computed (`-c/--multicores`, default 4): extraction of mass tracks and peak detection.
+The m/z alignment (in MassGrid) and RT alignment use a single CPU core.
 
 ## Performance
 
@@ -723,6 +727,17 @@ Asari is designed to run > 1000 samples on a laptop computer. The performance is
 - Batch, vectorized MS/MS spectral search on `.npz` indexes
 
 When a study has N (default 10) or fewer samples, the MassGrid assembly uses a slower algorithm to compensate statistical distribution. Both MassGrid methods scale to dense data: aligning 50K m/z values per sample takes about 0.2 s, 200K about 1.5 s.
+
+Benchmark of `asari process -c 4` (Apple M4, 16 GB), version 2.0.0 vs 2.1 (2.1.5 for the first three datasets, 2.1.6 for the last); 1.19.3 performed the same as 2.0.0:
+
+| Dataset | Samples | mzML size | CPU time (s) | Wall time (s) | Peak memory, all processes (MB) |
+|---|---|---|---|---|---|
+| LC HILIC positive | 8 | 80 MB | 12.8 → 8.2 | 6.5 → 4.2 | 1,572 → 1,380 |
+| LC HILIC positive, with blanks | 47 | 647 MB | 76.0 → 54.4 | 36.3 → 32.2 | 2,071 → 2,112 |
+| GC, SRM 1958 | 11 | 806 MB | 137.8 → 88.5 | 56.8 → 44.3 | 4,494 → 3,804 |
+| GC, Metabolomics Workbench ST001800 | 264 | 24 GB | 2,653 → 902 | 798 → 509 | 6,013 → 5,229 |
+
+The gain is mostly from vectorized mass track extraction and sparse mass track storage (version 2.1.0).
 
 ## Platforms, Anaconda and Docker
 
@@ -781,7 +796,7 @@ In the container, ThermoRawFileParser is under `/usr/local/thermo/`.
 
 **Next steps in development**
 - To improve TOF support. This maybe related to better construction of mass tracks when the m/z space gets too crowded.
-- Automated handling of sample clusters, since different sample types may be included in an experiment.
+- Sample groups by TIC clustering (`--process_by_groups`, opt-in since 2.1.5): more testing on mixed sample types, and possibly making it the default.
 - In LC `annotation_combine`, using MS/MS evidence to resolve conflicting MS1 annotations within empirical compounds.
 
 **How accurate are my m/z values?**

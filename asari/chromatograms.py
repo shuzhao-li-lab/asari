@@ -157,7 +157,7 @@ def extract_massTracks_(infile,
 
 def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timepoints=5, min_peak_height=1000):
     """
-    Bin data points into flexible m/z bins for mass track construction, used by extract_massTracks_.
+    Bin data points into flexible m/z bins for mass track construction, used by ``extract_massTracks_``.
     Data points (co-indexed arrays of m/z, scan number, intensity) are indexed by m/z to 0.001 amu;
     0.001 bins with at least min_timepoints points are merged if adjacent or within ppm tolerance.
     A merged bin is kept if its max intensity >= min_peak_height and,
@@ -203,7 +203,7 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
 
 def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5):
     """
-    Mass tracks from a bin of data points, used by extract_massTracks_.
+    Mass tracks from a bin of data points, used by ``extract_massTracks_``.
     Construct mass tracks from a bin that may exceed proper m/z range (i.e. over mz_tolerance_ppm),
     by nearest m/z seed clustering (as nn_cluster_by_mz_seeds) if needed.
 

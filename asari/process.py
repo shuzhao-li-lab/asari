@@ -33,7 +33,7 @@ GROUPED_WORKFLOWS = ('LC', 'GC', 'LCMSMS')
 def workflow_setup(list_input_files, parameters):
     """
     This defines the main work flow in processing a list of LC-MS or GC-MS files, 
-    and uses sample_registry for parallel processing (batch_EIC_from_samples_),
+    and uses sample_registry for parallel processing (``batch_EIC_from_samples_``),
     where mass tracks are extracted per sample. 
     Returns ext_Experiment instance. 
     """
@@ -424,7 +424,7 @@ def single_sample_MS2_(job):
 
 def make_iter_parameters(sample_registry, parameters):
     """
-    Jobs for bulk_process in batch_EIC_from_samples_, one per sample:
+    Jobs for bulk_process in ``batch_EIC_from_samples_``, one per sample:
     [(sample_id, input_file, output pickle file, parameters), ...]
     """
     iters = []
@@ -445,7 +445,7 @@ def batch_EIC_from_samples_(sample_registry, parameters):
 
     Returns
     -------
-    dict, {sample_id: dict of sample_registry fields}, from single_sample_EICs_.
+    dict, {sample_id: dict of sample_registry fields}, from ``single_sample_EICs_``.
     """
     return dict(bulk_process(single_sample_EICs_,
                              make_iter_parameters(sample_registry, parameters),
