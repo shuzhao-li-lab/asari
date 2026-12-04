@@ -1,5 +1,5 @@
 """
-Test chromatograms.extract_massTracks_ end to end on synthetic spectra (pymzml reader mocked).
+Test chromatograms.extract_massTracks_ end to end on synthetic spectra (mzML reader mocked).
 """
 import unittest
 from unittest import mock
@@ -76,7 +76,7 @@ def _spectra():
 class TestExtractMassTracks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with mock.patch.object(C.pymzml.run, 'Reader', return_value=_Reader(_spectra())):
+        with mock.patch.object(C, 'read_mzml_spectra', lambda infile, collect: collect(_Reader(_spectra()))):
             cls.result = C.extract_massTracks_('synthetic.mzML', **PARAMS)
         cls.tracks = {round(float(mz), 3): t for mz, t in cls.result['tracks']}
 
@@ -132,7 +132,7 @@ class TestExtractMassTracks(unittest.TestCase):
                     it.append(1e6 / (j + 1))
             order = np.argsort(mz)
             spectra.append(_Spec(1, s * 0.01, np.array(mz)[order], np.array(it)[order]))
-        with mock.patch.object(C.pymzml.run, 'Reader', return_value=_Reader(spectra)), \
+        with mock.patch.object(C, 'read_mzml_spectra', lambda infile, collect: collect(_Reader(spectra))), \
                 mock.patch.object(C, 'merge_two_mass_tracks', wraps=C.merge_two_mass_tracks) as merge:
             r = C.extract_massTracks_('close.mzML', **PARAMS)
         self.assertTrue(merge.called)
@@ -141,7 +141,8 @@ class TestExtractMassTracks(unittest.TestCase):
         self.assertTrue(all((b - a) / b * 1e6 > PARAMS['mz_tolerance_ppm'] for a, b in zip(mzs, mzs[1:])))
 
     def test_no_data(self):
-        with mock.patch.object(C.pymzml.run, 'Reader', return_value=_Reader([_Spec(1, 0.0, [700.0], [50.0])])):
+        with mock.patch.object(C, 'read_mzml_spectra',
+                               lambda infile, collect: collect(_Reader([_Spec(1, 0.0, [700.0], [50.0])]))):
             r = C.extract_massTracks_('empty.mzML', **PARAMS)
         self.assertEqual(r['tracks'], [])
 

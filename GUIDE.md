@@ -651,7 +651,9 @@ When real retention time is used, they are float numbers and not good for indice
 requiring many more comparison operations and decreasing performance.
 
 ### Chromatogram building
-This is in the chromatogram module. The default method uses `pymzml` to parse mzML files.
+This is in the chromatogram module. mzML files are read by `asari.mzml_reader`: MS1 spectra are decoded directly
+from the file (memory-mapped; base64, zlib and numpy as in `pymzml`), MS2 spectra are parsed by `pymzml`.
+Files outside the common layout (e.g. gzip, MS-Numpress, parameter groups referenced in spectra) are read by `pymzml`.
 All data points are processed as [(m/z, scan_number, intensity), ...].
 The m/z values are binned to 0.001 amu, and assembled to mass tracks based on the expected mass resolution.
 The bins can be merged or split in this process.

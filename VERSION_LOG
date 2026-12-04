@@ -1,3 +1,13 @@
+v2.1.9 -> v2.1.10
+    Fast mzML reader (asari.mzml_reader) for mass track extraction and MS/MS extraction: MS1 spectra decoded
+        directly from the memory-mapped file (byte search of <spectrum> elements, cvParams by regular expressions,
+        base64, zlib and numpy as pymzml); MS2 spectra by pymzml (pymzml.spec.Spectrum on the spectrum element).
+        Same spectra as pymzml (tested on all test sets and generated mzML variants); files outside the common
+        layout (gzip, MS-Numpress, parameter groups referenced in spectra, namespace prefixes, unusual time units
+        or data types, spectrum count mismatch) are read by pymzml (read_mzml_spectra).
+        Byte-identical outputs; mass track extraction 4.49 -> 2.73 s on 11 GC samples (MS1 reading 0.74 -> 0.39 s
+        per file), 3.07 -> 2.19 s on 47 LC samples; total 9.1 -> 7.4 s and 6.0 -> 5.1 s.
+
 v2.1.8 -> v2.1.9
     Performance, same results (byte-identical outputs on GC, LC, LCMSMS test sets):
     MassGrid (build_grid_by_centroiding) filled as a numpy array, was per-cell DataFrame.iloc assignment
