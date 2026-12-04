@@ -35,6 +35,7 @@ from mass2chem.search import build_centurion_tree
 from .tools.cosine import cosine_similarity
 from .tools.ms2 import entropy_similarity
 from .tools.msp_parser import MSP_dict, parse_msp_to_listdict, msp_standarize, parse_ri_value
+from .utils import FORK_SHARED, fork_process_shared
 
 # from .mass_functions import complete_mass_paired_mapping, all_mass_paired_mapping
 # from .tools import match_features
@@ -339,10 +340,12 @@ def get_matched_features_per_cpd(cpd, mz_centurion_tree,
 def distill_correlated_features(matched_feature_ids, feature_dataframe, corr_cutoff):
     """Select core set of correlated features from matched_features.
     """
-    features_intensity = feature_dataframe.loc[matched_feature_ids, :].T
-    features_intensity_corr = features_intensity.corr()
-    quant_feature = features_intensity_corr.sum(axis=0).idxmax()
-    selected = [feat for feat in matched_feature_ids if features_intensity_corr.loc[quant_feature, feat] > corr_cutoff]
+    correlations = feature_dataframe.loc[matched_feature_ids].T.corr()
+    quant_feature = correlations.sum(axis=0).idxmax()
+    
+    quant_correlations = correlations.loc[quant_feature]
+    keep = quant_correlations.to_numpy(copy=False) > corr_cutoff
+    selected = quant_correlations.index[keep].tolist()
     return quant_feature, selected
 
 def calculate_molecular_ion(exact_mass, mz_shift=-0.000549):
@@ -514,6 +517,7 @@ def batch_lib_reverse_search_score(
     ri_tolerance=30,
     cosine_penalty=1,   # not used
     corr_cutoff=0.6,
+    multicores=1,
     ):
     """Match compound library of spectra to features from an experiment,
     using a reverse search algorithm.
@@ -521,46 +525,70 @@ def batch_lib_reverse_search_score(
     which excludes features that do not correlated with the core set.
     cosine_score and entropy_score are calculated on each pseudospectrum.
     """
-    Results = []
     ctree = build_centurion_tree(list_features)
-    for cpd in list_cpds:
+    if not hasattr(list_cpds, '__getitem__'):
+        list_cpds = list(list_cpds)
+    shared = {'reverse_search': (list_cpds, dict_features, feature_dataframe, ctree,
+                                 mz_tolerance_da, ri_tolerance, corr_cutoff)}
+    job_count = len(list_cpds)
+    if multicores == 1 or job_count < 2:
+        scored = _score_reverse_search_batch(range(job_count), shared)
+    else:
+        scored = fork_process_shared(_score_reverse_search_batch, shared, job_count, multicores)
+    results = [{'lib_entry': list_cpds[index], **match} for index, match in scored]
+    print(f"{len(results)} matched to library compounds.\n")
+    return results
+
+
+def _score_reverse_search_batch(batch, shared=None):
+    if shared is None:
+        shared = FORK_SHARED
+    (list_cpds, dict_features, feature_dataframe, ctree,
+     mz_tolerance_da, ri_tolerance, corr_cutoff) = shared['reverse_search']
+    Results = []
+    for index in batch:
+        cpd = list_cpds[index]
         _matched_feature_ids = get_matched_features_per_cpd(
             cpd, ctree, mz_tolerance_da, ri_tolerance
             )
-        if _matched_feature_ids:
-            # Filter by feature corr
+        if not _matched_feature_ids:
+            continue
+
+        # Filter by feature corr
+        if len(_matched_feature_ids) == 1: # Skip the correlation if 1 feat.
+             quant_feature = _matched_feature_ids[0]
+        else:
             quant_feature, _matched_feature_ids = distill_correlated_features(
                 _matched_feature_ids, feature_dataframe, corr_cutoff
             )
-            # select single sample
-            best_sample = feature_dataframe.loc[quant_feature, :].idxmax()
-            _peaks = np.array([[dict_features[feat]['mz'],
-                                feature_dataframe.loc[feat, best_sample]]
-                                # dict_features[feat]['peak_area']] # if using composite peak area
-                            for feat in _matched_feature_ids])
-            if _peaks.any():
-                # calculate_entropy_similarity
-                entropy_score = entropy_similarity(
-                    _peaks, cpd.peaks,
-                    ms2_tolerance_in_da = mz_tolerance_da,
-                )
-                # cosine_similarity
-                cosine_score, num_matched_peaks = cosine_similarity(
-                    _peaks, cpd.peaks,
-                    mz_tolerance=mz_tolerance_da,
-                )
-                Results.append({
-                    'lib_entry': cpd,
-                    'quant_feature': quant_feature,
-                    'sample': best_sample,
-                    'quant_feature_RI': dict_features[quant_feature]['RI'],
-                    'candidate_feature_ids': _matched_feature_ids,
-                    'entropy_score': entropy_score,
-                    'cosine_score': cosine_score,
-                    'pseudo_spec': _peaks,
-                    'num_matched_peaks': num_matched_peaks  # should = len(_matched_features)
-                })
-    print(f"{len(Results)} matched to library compounds.\n")
+
+        # select single sample
+        best_sample = feature_dataframe.loc[quant_feature].idxmax()
+        _peaks = np.array([[dict_features[feat]['mz'],
+                            feature_dataframe.loc[feat, best_sample]]
+                            # dict_features[feat]['peak_area']] # if using composite peak area
+                        for feat in _matched_feature_ids])
+        if _peaks.any():
+            # calculate_entropy_similarity
+            entropy_score = entropy_similarity(
+                _peaks, cpd.peaks,
+                ms2_tolerance_in_da = mz_tolerance_da,
+            )
+            # cosine_similarity
+            cosine_score, num_matched_peaks = cosine_similarity(
+                _peaks, cpd.peaks,
+                mz_tolerance=mz_tolerance_da,
+            )
+            Results.append((index, {
+                'quant_feature': quant_feature,
+                'sample': best_sample,
+                'quant_feature_RI': dict_features[quant_feature]['RI'],
+                'candidate_feature_ids': _matched_feature_ids,
+                'entropy_score': entropy_score,
+                'cosine_score': cosine_score,
+                'pseudo_spec': _peaks,
+                'num_matched_peaks': num_matched_peaks  # should = len(_matched_features)
+            }))
     return Results
 
 

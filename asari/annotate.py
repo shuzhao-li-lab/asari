@@ -33,11 +33,11 @@ from .tools.file_io import read_features_from_asari_table
 from .tools.match_features import list_match_lcms_features
 from .mass_functions import all_mass_paired_mapping
 from .tools.entropy_search import clean_list_ms2spectra
-from .tools.msp_parser import parse_msp_to_listdict
+from .tools.msp_parser import parse_msp_to_listdict, parse_ri_value
 from .tools.cosine import cosine_similarity
 from .ms2batch import SpectralIndex, read_spectra
 from .ms2batch import search as ms2batch_search
-from .gc_functions import *
+from .gc_functions import (load_gcms_dbfile, reformat_gcms_lib, json_pseudospectra_to_msp, port_pseudospectrum_to_json, serialize_annotated_empCpds, write_list_pseudospectra, batch_lib_reverse_search_score, curate_batch_lib_reverse_search_result, curate_batch_lib_forward_search_result, convert_unit_mz, batch_forward_unit_search_score, batch_forward_hires_search_score)
 from .deconvolute import (ingest_gc_featuretable, run_gc_deconvolution)
 
 def annotate_project(infile, parameters):
@@ -927,7 +927,8 @@ class GCMS_Annotation:
         matched_results = batch_lib_reverse_search_score(
             list_lib_entries, list_features, dict_features, feature_dataframe,
             mz_tolerance_da=ms2_tolerance_in_da, ri_tolerance=ri_tolerance,
-            cosine_penalty = cosine_penalty, corr_cutoff=corr_cutoff
+            cosine_penalty=cosine_penalty, corr_cutoff=corr_cutoff,
+            multicores=self.parameters.get('multicores', 1),
         )
         return curate_batch_lib_reverse_search_result(
             matched_results,

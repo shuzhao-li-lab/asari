@@ -3,6 +3,8 @@ Vectorized code paths must reproduce the original loops exactly:
 build_remap_index vs remap_intensity_track, and compute_noise_by_flanks vs its list version.
 """
 import unittest
+from unittest.mock import patch
+
 import numpy as np
 
 from asari.chromatograms import remap_intensity_track, build_remap_index, INTENSITY_DATA_TYPE
@@ -58,6 +60,18 @@ class TestRemapIndex(unittest.TestCase):
 
 
 class TestNoiseByFlanks(unittest.TestCase):
+    def test_selects_legacy_windows_without_inserting_apex(self):
+        intensity = np.arange(1000, dtype=INTENSITY_DATA_TYPE) ** 2
+        for count in (0, 29, 30, 31, 130, 131, 400):
+            scans = np.arange(count, dtype=np.int64) * 2
+            for apex in (0, 1, 28, 29, 30, 31, 59, 60, 61, 259, 260, 261, 798, 799):
+                peak = {'apex': apex}
+                expected = _noise_by_flanks_list(peak, intensity, scans, 100, 55.5)
+                with self.subTest(count=count, apex=apex), patch.object(
+                    np, 'insert', side_effect=AssertionError('The background scan array was copied')
+                ):
+                    self.assertEqual(compute_noise_by_flanks(peak, intensity, scans, 100, 55.5), expected)
+
     def test_against_list_version(self):
         rng = np.random.default_rng(3)
         for n in (50, 400, 3000):

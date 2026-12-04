@@ -194,7 +194,8 @@ def stats_detect_elution_peaks(job):
             for ii in range(len(list_json_peaks)):
                 list_json_peaks[ii]['cSelectivity'] = list_cSelectivity[ii]
 
-            for peak in list_json_peaks:
+            centers = noise_data_points.searchsorted([peak['apex'] for peak in list_json_peaks], side='left')
+            for peak, center in zip(list_json_peaks, centers):
                 peak['parent_masstrack_id'] = mass_track['id_number']
                 peak['mz'] = mass_track['mz']
                 peak['height'] = scaling_factor * peak['height'] + _baseline_
@@ -245,8 +246,6 @@ def compute_noise_by_flanks(peak,
     The default window size is 100 scans on each side of a peak, offset by 30 as padding.
     Future version should infer these parameters based on global data distribution.
     """
-    padding, N = 30, 100          # number of half data points to use
-    # insert apex into sorted non-peak scans; searchsorted 'left' == sorted(list + [apex]).index(apex)
     noise_data_points = np.asarray(noise_data_points, dtype=np.int64)
     if not points_sorted and noise_data_points.size > 1 and (np.diff(noise_data_points) < 0).any():
         noise_data_points = np.sort(noise_data_points, kind='stable')
