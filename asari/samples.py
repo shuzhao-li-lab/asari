@@ -3,7 +3,6 @@
 import pickle
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-import json_tricks as json
 
 from .mass_functions import flatten_tuplelist
 
@@ -269,12 +268,14 @@ class SimpleSample:
                     if z.namelist()[0].endswith('.pickle'):
                         sample_data = pickle.load(f)
                     elif z.namelist()[0].endswith('.json'):
+                        import json_tricks as json
                         sample_data = json.loads(f.read().decode('utf-8'))
         else:
             if data_location.endswith('.pickle'):
                 with open(data_location, 'rb') as f:
                     sample_data = pickle.load(f)
             elif data_location.endswith('.json'):
+                import json_tricks as json
                 with open(data_location, 'r') as f:
                     sample_data = json.load(f)
             else:

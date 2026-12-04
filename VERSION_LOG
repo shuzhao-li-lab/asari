@@ -1,3 +1,28 @@
+v2.1.9 -> v2.1.10
+    Fast mzML reader (asari.mzml_reader) for mass track extraction and MS/MS extraction: MS1 spectra decoded
+        directly from the memory-mapped file (byte search of <spectrum> elements, cvParams by regular expressions,
+        base64, zlib and numpy as pymzml); MS2 spectra by pymzml (pymzml.spec.Spectrum on the spectrum element).
+        Same spectra as pymzml (tested on all test sets and generated mzML variants); files outside the common
+        layout (gzip, MS-Numpress, parameter groups referenced in spectra, namespace prefixes, unusual time units
+        or data types, spectrum count mismatch) are read by pymzml (read_mzml_spectra).
+        Byte-identical outputs; mass track extraction 4.49 -> 2.73 s on 11 GC samples (MS1 reading 0.74 -> 0.39 s
+        per file), 3.07 -> 2.19 s on 47 LC samples; total 9.1 -> 7.4 s and 6.0 -> 5.1 s.
+
+v2.1.8 -> v2.1.9
+    Performance, same results (byte-identical outputs on GC, LC, LCMSMS test sets):
+    MassGrid (build_grid_by_centroiding) filled as a numpy array, was per-cell DataFrame.iloc assignment
+        (~8 us per sample track): mass grid 1.75 -> 0.44 s on 47 LC samples.
+    Mass track extraction: data points sorted once by m/z (get_thousandth_bins_array), bins are contiguous;
+        replaces a stable sort by 0.001 bin and a lexsort per bin (bin_to_mass_tracks_array sorts only unsorted input):
+        about 30% less time per GC file (1.75 -> 1.2 s).
+    Peak detection: find_peaks skipped on ROIs where no peak can pass (max below height, or max - min
+        below prominence threshold), 73% of ROIs on GC: serial peak detection 19.1 -> 14.7 s.
+    Lazy imports: asari submodules load on first access (asari/__init__.py), subcommand modules
+        (annotate, deconvolute, join, peek) and statsmodels KDE, json_tricks only when used: startup 0.52 -> 0.38 s.
+    RT calibration of samples in parallel (forked workers, _calibrate_samples_RT_batch), results and log applied
+        in sample order; serial with debug_rtime_align or one core: composite tracks 1.81 -> 0.98 s on 47 LC samples.
+    11 GC samples, 10 cores: 12.2 -> 8.6 s; 47 LC samples: 8.9 -> 5.9 s.
+
 v2.1.7 -> v2.1.8
     Performance, same features (GC, LC, LCMSMS test sets: all feature columns identical):
     Composite mass tracks in one 2D array (CompositeMap.composite_intensity; composite_mass_tracks 'intensity'

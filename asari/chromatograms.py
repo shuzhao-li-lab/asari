@@ -10,13 +10,13 @@ Low selectivity regions will be still inspected to determine the true number of 
 from operator import itemgetter
 import datetime
 
-import pymzml
 import numpy as np
 from scipy import interpolate
 from scipy.ndimage import uniform_filter1d
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
 from .mass_functions import check_close_mzs
+from .mzml_reader import read_mzml_spectra
 
 INTENSITY_DATA_TYPE = np.float32
 
@@ -55,18 +55,25 @@ def extract_ms2_spectra_(infile, min_intensity=100):
     Dict with keys 'ms2_spectra' (list of spectra as in parse_ms2_spectrum)
     and 'acquisition_time' (timestamp or None).
     """
-    ms2_spectra = []
-    exp = pymzml.run.Reader(infile)
+    def collect(exp):
+        ms2_spectra = []
+        for spec in exp:
+            if spec.ms_level == 2:
+                ms2 = parse_ms2_spectrum(spec, min_intensity)
+                if ms2:
+                    ms2_spectra.append(ms2)
+        return {'ms2_spectra': ms2_spectra, 'acquisition_time': _acquisition_timestamp(exp)}
+
+    # fast reader (mzml_reader), pymzml if the file is not supported by it
+    return read_mzml_spectra(infile, collect)
+
+
+def _acquisition_timestamp(exp):
+    """Acquisition start as Unix timestamp from reader info['start_time'], or None."""
     try:
-        timestamp = int(datetime.datetime.strptime(exp.info['start_time'], "%Y-%m-%dT%H:%M:%SZ").timestamp())
+        return int(datetime.datetime.strptime(exp.info['start_time'], "%Y-%m-%dT%H:%M:%SZ").timestamp())
     except:
-        timestamp = None
-    for spec in exp:
-        if spec.ms_level == 2:
-            ms2 = parse_ms2_spectrum(spec, min_intensity)
-            if ms2:
-                ms2_spectra.append(ms2)
-    return {'ms2_spectra': ms2_spectra, 'acquisition_time': timestamp}
+        return None
 
 
 def extract_massTracks_(infile,
@@ -80,8 +87,8 @@ def extract_massTracks_(infile,
 
     Parameters
     ----------
-    ms_expt : pymzml.run.Reader(f)
-        instance of pymzml.run.Reader(f), a parsed object of LC-MS data file
+    infile : str
+        mzML file, read by mzml_reader (fast reader, pymzml if the file is not supported by it).
     mz_tolerance_ppm : float, optional, default: 5
         m/z tolerance in part-per-million. Used to seggregate m/z regsions here.
     min_intensity : float, optional, default: 100
@@ -97,30 +104,30 @@ def extract_massTracks_(infile,
     co-indexed rt_numbers, rt_times, and mass tracks respectively. Mass tracks are represented
     as [( mz, np.array(intensities at full rt range) ), ...]
     """
-    rt_times = []           # in seconds
-    ms2_spectra = []
-    tic = []
-    list_mz, list_scan, list_intensity = [], [], []
-    ii = 0
-    ms_expt = exp = pymzml.run.Reader(infile)
-    try:
-        timestamp = int(datetime.datetime.strptime(exp.info['start_time'], "%Y-%m-%dT%H:%M:%SZ").timestamp())
-    except:
-        timestamp = None
-    for spec in ms_expt:
-        if spec.ms_level == 1:                         # MS Level 1
-            rt_times.append(spec.scan_time_in_minutes()*60)
-            intensities = spec.i.astype(INTENSITY_DATA_TYPE)
-            tic.append(intensities.sum())
-            good_positions = intensities > min_intensity
-            list_mz.append(spec.mz[good_positions])
-            list_intensity.append(intensities[good_positions])
-            list_scan.append(np.full(good_positions.sum(), ii, dtype=np.int32))
-            ii += 1
-        elif spec.ms_level == 2:                        # MS Level 2
-            ms2 = parse_ms2_spectrum(spec, min_intensity)
-            if ms2:
-                ms2_spectra.append(ms2)
+    def collect(ms_expt):
+        rt_times = []           # in seconds
+        ms2_spectra = []
+        tic = []
+        list_mz, list_scan, list_intensity = [], [], []
+        ii = 0
+        for spec in ms_expt:
+            if spec.ms_level == 1:                         # MS Level 1
+                rt_times.append(spec.scan_time_in_minutes()*60)
+                intensities = spec.i.astype(INTENSITY_DATA_TYPE)
+                tic.append(intensities.sum())
+                good_positions = intensities > min_intensity
+                list_mz.append(spec.mz[good_positions])
+                list_intensity.append(intensities[good_positions])
+                list_scan.append(np.full(good_positions.sum(), ii, dtype=np.int32))
+                ii += 1
+            elif spec.ms_level == 2:                        # MS Level 2
+                ms2 = parse_ms2_spectrum(spec, min_intensity)
+                if ms2:
+                    ms2_spectra.append(ms2)
+        return rt_times, ms2_spectra, tic, list_mz, list_scan, list_intensity, _acquisition_timestamp(ms_expt)
+
+    # fast reader (mzml_reader), pymzml if the file is not supported by it
+    rt_times, ms2_spectra, tic, list_mz, list_scan, list_intensity, timestamp = read_mzml_spectra(infile, collect)
 
     rt_numbers = list(range(len(rt_times)))
     rt_length = len(rt_numbers)
@@ -165,15 +172,22 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
 
     Yields
     ------
-    (mz, scan, intensity) arrays of each good bin, which can form a single mass track,
+    (mz, scan, intensity) arrays of each good bin, sorted by m/z, which can form a single mass track,
     or span larger m/z region if the m/z values cannot be resolved into discrete tracks here.
+
+    Note
+    ----
+    Data points are sorted once by m/z; 0.001 bins (truncated m/z * 1000, monotonic in m/z)
+    and merged bins are then contiguous slices.
     """
     if not len(mz):
         return
-    keys = (mz * 1000).astype(np.int64)                     # truncation, as int(mz * 1000)
-    order = np.argsort(keys, kind='stable')
-    keys = keys[order]
-    uniq, starts, counts = np.unique(keys, return_index=True, return_counts=True)
+    order = np.argsort(mz)
+    mz, scan, intensity = mz[order], scan[order], intensity[order]
+    keys = (mz * 1000).astype(np.int64)                     # truncation, as int(mz * 1000); sorted
+    starts = np.concatenate(([0], np.flatnonzero(np.diff(keys)) + 1))
+    counts = np.diff(np.concatenate((starts, [len(keys)])))
+    uniq = keys[starts]
     keep = counts >= min_timepoints
     ks, starts, counts = uniq[keep], starts[keep], counts[keep]
     if not len(ks):
@@ -186,15 +200,20 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
     gap_allowed = 2
     check_max_len = 4 * min_timepoints                       # give longer traces a pass for now
     min_check_val = gap_allowed + min_timepoints - 1         # step is 4 in five consecutive values without gap
-    for group in np.split(np.arange(len(ks)), breaks):
-        idx = order[np.concatenate([np.arange(starts[g], starts[g] + counts[g]) for g in group])] \
-            if len(group) > 1 else order[starts[group[0]]: starts[group[0]] + counts[group[0]]]
+    group_first = np.concatenate(([0], breaks))
+    group_last = np.concatenate((breaks - 1, [len(ks) - 1]))
+    for g0, g1 in zip(group_first.tolist(), group_last.tolist()):
+        # 0.001 bins of the group, without the small bins in between (counts < min_timepoints)
+        if g0 == g1 or starts[g1] - starts[g0] == counts[g0:g1].sum():
+            idx = slice(starts[g0], starts[g1] + counts[g1])
+        else:
+            idx = np.concatenate([np.arange(starts[g], starts[g] + counts[g]) for g in range(g0, g1 + 1)])
         bin_intensity = intensity[idx]
         if bin_intensity.max() < min_peak_height:
             continue
         bin_scan = scan[idx]
         # check the presence of min consecutive RT in small traces, to filter out more noises
-        if len(idx) < check_max_len:
+        if len(bin_scan) < check_max_len:
             rts = np.sort(bin_scan)
             if (rts[min_timepoints - 1:] - rts[:len(rts) - min_timepoints + 1]).min() > min_check_val:
                 continue
@@ -211,8 +230,10 @@ def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5)
     -------
     a list of massTracks as [(mz, np.array(intensities at full rt range)), ...].
     """
-    order = np.lexsort((intensity, scan, mz))                # as sorting (mz, scan, intensity) tuples
-    mz, scan, intensity = mz[order], scan[order], intensity[order]
+    if len(mz) > 1 and (np.diff(mz) < 0).any():
+        # by m/z; order among equal m/z does not change results (track m/z from median and argmax)
+        order = np.argsort(mz, kind='stable')
+        mz, scan, intensity = mz[order], scan[order], intensity[order]
     mz_tolerance = mz[0] * 0.000001 * mz_tolerance_ppm
     # important: double tol_ range here as mean_mz falls in single tol_
     if mz[-1] - mz[0] < mz_tolerance * 2:

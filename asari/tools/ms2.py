@@ -16,7 +16,6 @@ import numpy as np
 import pymzml
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.signal import find_peaks
-import statsmodels.api as statsmodel
 
 from asari.mass_functions import complete_mass_paired_mapping
 from .file_io import read_features_from_asari_table
@@ -486,7 +485,8 @@ def find_track_kde_peaks(sorted_list_rtimes,
     Returns list of rtimes of apex locations.
     """
     bandwidth = 0.5     # second
-    kde = statsmodel.nonparametric.KDEUnivariate(sorted_list_rtimes)
+    from statsmodels.nonparametric.kde import KDEUnivariate
+    kde = KDEUnivariate(sorted_list_rtimes)
     kde.fit(bw=bandwidth)
     threshold = relative_height * kde.density.max()
     prominence = 0.5 * threshold
