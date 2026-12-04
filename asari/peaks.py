@@ -181,13 +181,14 @@ def stats_detect_elution_peaks(job):
             for ii in range(len(list_json_peaks)):
                 list_json_peaks[ii]['cSelectivity'] = list_cSelectivity[ii]
 
-            for peak in list_json_peaks:
+            centers = noise_data_points.searchsorted([peak['apex'] for peak in list_json_peaks], side='left')
+            for peak, center in zip(list_json_peaks, centers):
                 peak['parent_masstrack_id'] = mass_track['id_number']
                 peak['mz'] = mass_track['mz']
                 peak['height'] = scaling_factor * peak['height'] + _baseline_
                 __height = min(peak['height'], 1e100)        # cap upper limit and avoid INF
-                peak['snr'] = int(__height/compute_noise_by_flanks(
-                                    peak, mass_track['intensity'], noise_data_points,
+                peak['snr'] = int(__height/_noise_by_flanks_from_center(
+                                    peak['apex'], center, mass_track['intensity'], noise_data_points,
                                     min_intensity_threshold, noise_level))
                 if peak['snr'] >= snr:
                     peak['height'] = int(peak['height'])
@@ -229,16 +230,34 @@ def compute_noise_by_flanks(peak,
     The default window size is 100 scans on each side of a peak, offset by 30 as padding.
     Future version should infer these parameters based on global data distribution.
     """
-    padding, N = 30, 100          # number of half data points to use
-    # insert apex into sorted non-peak scans; searchsorted 'left' == sorted(list + [apex]).index(apex)
     noise_data_points = np.asarray(noise_data_points, dtype=np.int64)
     if noise_data_points.size > 1 and (np.diff(noise_data_points) < 0).any():
         noise_data_points = np.sort(noise_data_points, kind='stable')
     apex = peak['apex']
     center = int(np.searchsorted(noise_data_points, apex, side='left'))
-    full = np.insert(noise_data_points, center, apex)
-    use_index = np.concatenate((full[center-padding-N: center-padding],
-                                full[center+padding: center+N+padding]))
+    return _noise_by_flanks_from_center(apex, center, list_intensity, noise_data_points,
+                                       min_intensity_threshold, old_noise_level)
+
+
+def _slice_with_apex(scans, apex, center, start, stop):
+    """Slice the scan sequence as if apex were inserted at center."""
+    start, stop, _ = slice(start, stop).indices(scans.size + 1)
+    if start >= stop:
+        return scans[:0]
+    if stop <= center:
+        return scans[start:stop]
+    if start > center:
+        return scans[start - 1:stop - 1]
+    return np.concatenate((scans[start:center], np.array([apex], dtype=scans.dtype),
+                           scans[center:stop - 1]))
+
+
+def _noise_by_flanks_from_center(apex, center, list_intensity, noise_data_points,
+                                 min_intensity_threshold, old_noise_level):
+    padding, N = 30, 100
+    left = _slice_with_apex(noise_data_points, apex, center, center - padding - N, center - padding)
+    right = _slice_with_apex(noise_data_points, apex, center, center + padding, center + padding + N)
+    use_index = np.concatenate((left, right))
     if use_index.size:
         return max(min_intensity_threshold, (list_intensity[use_index]+1).mean())
     else:
