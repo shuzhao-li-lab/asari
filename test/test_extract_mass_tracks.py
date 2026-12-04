@@ -120,9 +120,9 @@ class TestExtractMassTracks(unittest.TestCase):
         self.assertAlmostEqual(ms2[0]['rtime'], 9.9)
         self.assertEqual(ms2[0]['peaks'], [(60.0, 5000)])   # below min_intensity and precursor region removed
 
-    def test_merge_close_tracks(self):
-        # four traces 0.0005 apart at m/z 100 (5 ppm): the wide bin is split by m/z seeds,
-        # and resulting tracks within mz_tolerance_ppm are merged (summed)
+    @staticmethod
+    def _close_spectra():
+        # four traces 0.0005 apart at m/z 100 (5 ppm)
         spectra = []
         for s in range(N_SCANS):
             mz, it = [], []
@@ -132,6 +132,11 @@ class TestExtractMassTracks(unittest.TestCase):
                     it.append(1e6 / (j + 1))
             order = np.argsort(mz)
             spectra.append(_Spec(1, s * 0.01, np.array(mz)[order], np.array(it)[order]))
+        return spectra
+
+    def test_merge_close_tracks(self):
+        # the wide bin is split by m/z seeds, and resulting tracks within mz_tolerance_ppm are merged (summed)
+        spectra = self._close_spectra()
         with mock.patch.object(C, 'read_mzml_spectra', lambda infile, collect: collect(_Reader(spectra))), \
                 mock.patch.object(C, 'merge_two_mass_tracks', wraps=C.merge_two_mass_tracks) as merge:
             r = C.extract_massTracks_('close.mzML', **PARAMS)
@@ -139,6 +144,31 @@ class TestExtractMassTracks(unittest.TestCase):
         mzs = sorted(float(m) for m, _ in r['tracks'])
         self.assertEqual(len(mzs), 2)
         self.assertTrue(all((b - a) / b * 1e6 > PARAMS['mz_tolerance_ppm'] for a, b in zip(mzs, mzs[1:])))
+
+    def test_sparse_tracks(self):
+        # sparse=True: (scan indices, values) of the same tracks, incl. merged close tracks; encoded data identical
+        from asari.samples import encode_mass_tracks, encode_sparse_mass_tracks
+        for spectra in (_spectra(), self._close_spectra()):
+            with mock.patch.object(C, 'read_mzml_spectra', lambda infile, collect: collect(_Reader(spectra))):
+                dense = C.extract_massTracks_('x.mzML', **PARAMS)
+                sparse = C.extract_massTracks_('x.mzML', sparse=True, **PARAMS)
+            self.assertEqual([t[0] for t in dense['tracks']], [t[0] for t in sparse['tracks']])
+            n = len(dense['rt_numbers'])
+            for (_, d), (_, (index, values)) in zip(dense['tracks'], sparse['tracks']):
+                np.testing.assert_array_equal(np.flatnonzero(d), index)
+                np.testing.assert_array_equal(d[index], values)
+                self.assertEqual(values.dtype, d.dtype)
+                self.assertEqual(C.sparse_track_max((index, values), n), d.max())
+            meta = [{'id_number': ii, 'mz': t[0], 'ms2_spectra': []} for ii, t in enumerate(dense['tracks'])]
+            a = encode_mass_tracks([dict(m, intensity=t[1]) for m, t in zip(meta, dense['tracks'])])
+            b = encode_sparse_mass_tracks(meta, [t[1] for t in sparse['tracks']], n)
+            self.assertEqual(a.keys(), b.keys())
+            for k in a:
+                if isinstance(a[k], np.ndarray):
+                    np.testing.assert_array_equal(a[k], b[k]); self.assertEqual(a[k].dtype, b[k].dtype)
+                else:
+                    self.assertEqual(a[k], b[k])
+        self.assertEqual(encode_sparse_mass_tracks([], [], 40)['rt_length'], encode_mass_tracks([])['rt_length'])
 
     def test_no_data(self):
         with mock.patch.object(C, 'read_mzml_spectra',

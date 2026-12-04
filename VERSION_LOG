@@ -1,3 +1,11 @@
+v2.1.12 -> v2.1.13
+    Mass track extraction builds sparse tracks directly (extract_massTracks_(..., sparse=True) in single_sample_EICs_):
+        one zero buffer per file reused for all tracks (chromatograms.sparse_track_from_points), was a dense array of
+        all scans per track, then encoded; samples.encode_sparse_mass_tracks gives the same encoded data
+        (intermediate pickle files byte-identical). Peak memory of an extracting process 656 -> 516 MB on a GC file
+        (6796 scans); mass track extraction ~8% faster on 11 GC samples, 10 cores; no change for LC files.
+        extract_massTracks_ returns dense tracks by default, as before.
+
 v2.1.11 -> v2.1.12
     Performance, same results (byte-identical outputs on GC, LC, LCMSMS, MSMS test sets, peak_area sum and auc):
     Peak areas of samples in parallel (forked workers, _extract_peak_areas_batch; serial with one core):

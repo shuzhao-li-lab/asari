@@ -78,7 +78,7 @@ def _acquisition_timestamp(exp):
 
 def extract_massTracks_(infile,
                         mz_tolerance_ppm=5, min_intensity=100, min_timepoints=5,
-                        min_peak_height=1000):
+                        min_peak_height=1000, sparse=False):
     """
     Extract mass tracks from an object of parsed LC-MS data file.
     A mass track is an EIC for full RT range, without separating the mass traces of same m/z.
@@ -137,9 +137,11 @@ def extract_massTracks_(infile,
                 np.concatenate(list_scan),
                 np.concatenate(list_intensity).astype(INTENSITY_DATA_TYPE))
         del list_mz, list_scan, list_intensity
+        # sparse tracks: one zero buffer reused for all tracks (sparse_track_from_points)
+        buffer = np.zeros(rt_length, dtype=INTENSITY_DATA_TYPE) if sparse else None
         for bin_mz, bin_scan, bin_intensity in get_thousandth_bins_array(
                 *data, mz_tolerance_ppm, min_timepoints, min_peak_height):
-            tracks += bin_to_mass_tracks_array(bin_mz, bin_scan, bin_intensity, rt_length, mz_tolerance_ppm)
+            tracks += bin_to_mass_tracks_array(bin_mz, bin_scan, bin_intensity, rt_length, mz_tolerance_ppm, buffer)
 
     # merge tracks if m/z overlap
     tracks.sort(key=itemgetter(0))
@@ -220,7 +222,7 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
         yield mz[idx], bin_scan, bin_intensity
 
 
-def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5):
+def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5, buffer=None):
     """
     Mass tracks from a bin of data points, used by ``extract_massTracks_``.
     Construct mass tracks from a bin that may exceed proper m/z range (i.e. over mz_tolerance_ppm),
@@ -237,7 +239,7 @@ def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5)
     mz_tolerance = mz[0] * 0.000001 * mz_tolerance_ppm
     # important: double tol_ range here as mean_mz falls in single tol_
     if mz[-1] - mz[0] < mz_tolerance * 2:
-        return [_single_track_from_arrays(mz, scan, intensity, rt_length)]
+        return [_single_track_from_arrays(mz, scan, intensity, rt_length, buffer)]
     seeds = identify_mass_peaks_array(mz, mz_tolerance)
     if seeds is None:
         # fallback, divide by the largest m/z gap
@@ -251,7 +253,7 @@ def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5)
             j = np.where(lower_closer, j - 1, j)
         by_seed = np.argsort(j, kind='stable')               # keeps m/z order within each cluster
         clusters = np.split(by_seed, np.searchsorted(j[by_seed], np.arange(1, len(seeds))))
-    return [_single_track_from_arrays(mz[c], scan[c], intensity[c], rt_length) for c in clusters if len(c)]
+    return [_single_track_from_arrays(mz[c], scan[c], intensity[c], rt_length, buffer) for c in clusters if len(c)]
 
 
 def identify_mass_peaks_array(mz, mz_tolerance):
@@ -272,14 +274,41 @@ def identify_mass_peaks_array(mz, mz_tolerance):
     return np.array([0.0001 * int(mz4[0] + ii) for ii in peaks])
 
 
-def _single_track_from_arrays(mz, scan, intensity, rt_length):
+def _single_track_from_arrays(mz, scan, intensity, rt_length, buffer=None):
     """
     A mass track of full RT length from data points: consensus m/z as the mean of median m/z
     and the m/z of highest intensity; max intensity when multiple data points are in the same scan.
+    The intensity track is a dense array of rt_length, or if buffer (a zero array of rt_length) is given,
+    (scan indices, values) of its nonzero values (sparse_track_from_points), without a dense array per track.
     """
+    mz_value = 0.5 * (np.median(mz) + mz[np.argmax(intensity)])
+    if buffer is not None:
+        return ( mz_value, sparse_track_from_points(scan, intensity, buffer) )
     intensity_track = np.zeros(rt_length, dtype=INTENSITY_DATA_TYPE)
     np.maximum.at(intensity_track, scan, intensity)
-    return ( 0.5 * (np.median(mz) + mz[np.argmax(intensity)]), intensity_track )
+    return ( mz_value, intensity_track )
+
+
+def sparse_track_from_points(scan, intensity, buffer):
+    """
+    Nonzero values of a mass track as (scan indices, np.int64; values), without a dense array per track:
+    the same operations as np.maximum.at on a zero track then np.flatnonzero (as encode_mass_tracks),
+    on buffer, a zero array of rt_length (INTENSITY_DATA_TYPE) that is reset to zero after use.
+    """
+    np.maximum.at(buffer, scan, intensity)
+    index = np.flatnonzero(buffer)
+    values = buffer[index]
+    buffer[scan] = 0
+    return index, values
+
+
+def sparse_track_max(track, rt_length):
+    """Max of a mass track given as (scan indices, values) of its nonzero values, as dense track.max()."""
+    index, values = track
+    if not len(values):
+        return INTENSITY_DATA_TYPE(0)
+    m = values.max()
+    return m if len(values) == rt_length else np.maximum(m, INTENSITY_DATA_TYPE(0))
 
 
 def merge_two_mass_tracks(T1, T2):
@@ -297,6 +326,15 @@ def merge_two_mass_tracks(T1, T2):
     -------
     The merged mass track. The mz value is averaged between tracks, intensities are summed pair-wise.
     """
+    if isinstance(T1[1], tuple):
+        # sparse (scan indices, values): same values as the sum of dense tracks
+        (i1, v1), (i2, v2) = T1[1], T2[1]
+        index = np.union1d(i1, i2)
+        values = np.zeros(len(index), dtype=INTENSITY_DATA_TYPE)
+        values[np.searchsorted(index, i1)] = v1
+        values[np.searchsorted(index, i2)] += v2
+        keep = values != 0
+        return ( 0.5 * (T1[0] + T2[0]), (index[keep], values[keep]) )
     return ( 0.5 * (T1[0] + T2[0]), T1[1] + T2[1] )
 
 
