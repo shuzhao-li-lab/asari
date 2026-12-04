@@ -714,9 +714,10 @@ because asari does not allow ambiguous mass tracks within a data file.
 
 ### Multi-core processing
 Python classes are not easy for parallel computing. Therefore, we use JSON and individual functions to facilitate multiprocessing.
-Five steps are parallel computed (`-c/--multicores`, default 0 for all CPU cores): extraction of mass tracks (one file per job, largest files first),
+Six steps are parallel computed (`-c/--multicores`, default 0 for all CPU cores): extraction of mass tracks (one file per job, largest files first),
 RT calibration of samples, building composite mass tracks (worker processes on blocks of mass tracks, samples added in order
-so that sums are the same as serial), elution peak detection on composite mass tracks, and peak areas per sample.
+so that sums are the same as serial), elution peak detection on composite mass tracks, peak areas per sample,
+and GC reverse library search in `annotate --workflow GC` (library compounds scored in parallel, same results at any number of cores).
 The m/z alignment (in MassGrid) uses a single CPU core.
 
 ## Performance

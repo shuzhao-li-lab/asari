@@ -1,3 +1,15 @@
+v2.1.13 -> v2.1.14
+    GC reverse library search (annotate --workflow GC, batch_lib_reverse_search_score) in parallel: library compounds
+        scored in forked workers (fork_process_shared, parameter multicores, -c), results in library order; same
+        annotations at any number of cores. Reverse search 25.4 -> 3.8 s on 264 GC samples (ST001800) with a
+        20,000-compound library, 10 cores (3.6 -> 0.6 s with 1,869 compounds); about 20% faster on one core from
+        a vectorized distill_correlated_features. (Marios Nikolaidis, PR #145)
+    Reverse search: a library compound matching a single feature keeps that feature without the correlation step;
+        before, a single feature with constant intensity across samples (NaN correlation, e.g. single-sample data)
+        was dropped and the compound not reported. No change on the test sets (SRM1958, ST001800).
+    python -m asari runs the command line (asari/__main__.py). annotate imports gc_functions explicitly.
+    Fixed the merge of PR #145 in peaks.compute_noise_by_flanks (padding, N restored; NameError in peak detection).
+
 v2.1.12 -> v2.1.13
     Mass track extraction builds sparse tracks directly (extract_massTracks_(..., sparse=True) in single_sample_EICs_):
         one zero buffer per file reused for all tracks (chromatograms.sparse_track_from_points), was a dense array of
