@@ -19,7 +19,7 @@ from mass2chem.search import find_mzdiff_pairs_from_masstracks
 from .mass_functions import all_mass_paired_mapping
 from .experiment import ext_Experiment
 from .chromatograms import extract_massTracks_, extract_ms2_spectra_
-from .utils import bulk_process
+from .utils import bulk_process_files
 from .samples import encode_mass_tracks
 
 GROUPED_WORKFLOWS = ('LC', 'GC', 'LCMSMS')
@@ -386,7 +386,7 @@ def workflow_setup_MSMS(list_input_files, parameters):
         pass
 
     iters = [(sid, sam['input_file'], parameters) for sid, sam in sample_registry.items()]
-    results = bulk_process(single_sample_MS2_, iters, jobs_per_worker=parameters['multicores'])
+    results = bulk_process_files(single_sample_MS2_, iters, [job[1] for job in iters], jobs_per_worker=parameters['multicores'])
     for sid, status, acquisition_time, ms2_spectra in results:
         sam = sample_registry[sid]
         sam['name'] = os.path.basename(sam['input_file']).replace('.mzML', '')
@@ -447,9 +447,10 @@ def batch_EIC_from_samples_(sample_registry, parameters):
     -------
     dict, {sample_id: dict of sample_registry fields}, from ``single_sample_EICs_``.
     """
-    return dict(bulk_process(single_sample_EICs_,
-                             make_iter_parameters(sample_registry, parameters),
-                             jobs_per_worker=parameters['multicores']))
+    iters = make_iter_parameters(sample_registry, parameters)
+    # one file per job, largest first (load balance), results in sample order
+    return dict(bulk_process_files(single_sample_EICs_, iters, [job[1] for job in iters],
+                                   jobs_per_worker=parameters['multicores']))
 
 def single_sample_EICs_(job):
     """

@@ -1,3 +1,20 @@
+v2.1.11 -> v2.1.12
+    Performance, same results (byte-identical outputs on GC, LC, LCMSMS, MSMS test sets, peak_area sum and auc):
+    Peak areas of samples in parallel (forked workers, _extract_peak_areas_batch; serial with one core):
+        per-sample extraction 0.48 -> 0.26 s on 11 GC samples, 0.37 -> 0.16 s on 47 LC samples.
+    Mass track and MS/MS extraction: one file per job, largest files first (utils.bulk_process_files), was
+        Pool.starmap default chunks (about files / (4 x workers)) that can leave a long tail on a slower core.
+    SNR flank noise (compute_noise_by_flanks): windows taken from the non-peak scans without building a copy
+        with the apex inserted (np.insert) per peak; elution peak detection ~10% faster.
+    Composite mass tracks built by worker processes on blocks of MassGrid rows (_ParallelCompositeAccumulator):
+        composite matrix and sample staging buffers in shared memory (anonymous mmap); per sample, the main process
+        copies the sparse mass tracks to a staging slot and the workers add them after the previous sample is complete,
+        so float32 sums are bit-identical to serial; the main process prepares the next sample meanwhile.
+        Satellite tracks and samples larger than a staging slot are added by the main process, in order.
+        Per-sample bookkeeping (MassGrid mapping, MS/MS spectra) vectorized. Composite stage 1.01 -> 0.66 s on
+        11 GC samples, 1.03 -> 0.68 s on 47 LC samples; main-process cost per sample about 68 -> 33 ms (GC), 17 -> 7 ms (LC).
+    11 GC samples, 10 cores: 6.9 -> 5.9 s; 47 LC samples: 5.5 -> 4.2 s (all changes of v2.1.12).
+
 v2.1.10 -> v2.1.11
     Peak shape by closed-form Gaussian estimate (parameter peak_shape_method 'grid', default): for all candidate
         peaks of a mass track together (peaks.gaussian_shape_grid), center and sigma from a grid around the apex and

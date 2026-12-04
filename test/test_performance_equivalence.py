@@ -10,7 +10,8 @@ from scipy.optimize import curve_fit
 from asari.peaks import (compute_noise_by_flanks, fit_gaussian__, gaussian_function__,
                          evaluate_gaussian_peak_on_intensity_list, batch_deep_detect_elution_peaks,
                          stats_detect_elution_peaks, iter_peak_detection_parameters, get_ROIs)
-from asari.utils import fork_process_shared, FORK_SHARED
+from asari.utils import fork_process_shared, FORK_SHARED, bulk_process_files
+from asari.peaks import _slice_with_inserted
 
 
 def _noise_by_flanks_list(peak, list_intensity, noise_data_points, min_intensity_threshold, old_noise_level):
@@ -71,6 +72,19 @@ class TestNoiseByFlanks(unittest.TestCase):
                 self.assertEqual(compute_noise_by_flanks(peak, intensity, list(noise_points), 100, 55.5), expected)
         intensity = np.ones(10, dtype=INTENSITY_DATA_TYPE)
         self.assertEqual(compute_noise_by_flanks({'apex': 3}, intensity, [], 100, 55.5), 55.5)
+        # sorted points given as known sorted
+        self.assertEqual(compute_noise_by_flanks({'apex': 3}, intensity, np.arange(0, 10, 2), 0, 55.5, points_sorted=True),
+                         _noise_by_flanks_list({'apex': 3}, intensity, list(range(0, 10, 2)), 0, 55.5))
+
+    def test_slice_with_inserted(self):
+        rng = np.random.default_rng(0)
+        for m in (0, 1, 3, 30, 250):
+            pts = np.sort(rng.choice(1000, m, replace=False)).astype(np.int64)
+            for center in range(m + 1):
+                full = np.insert(pts, center, 7777)
+                for a in range(-m - 135, m + 135, 13):
+                    for b in range(-m - 135, m + 135, 17):
+                        np.testing.assert_array_equal(_slice_with_inserted(pts, center, 7777, a, b), full[a:b])
 
 
 def _rois_loop(selected_scans, min_length):
@@ -125,6 +139,10 @@ class TestGaussianFit(unittest.TestCase):
         self.assertEqual(g, 0)
 
 
+def _square(x):
+    return x * x
+
+
 def _batch_square(batch):
     return [FORK_SHARED['data'][ii] ** 2 for ii in batch]
 
@@ -137,6 +155,18 @@ class TestForkShared(unittest.TestCase):
                              [x ** 2 for x in data])
         self.assertEqual(fork_process_shared(_batch_square, {'data': []}, 0, 3), [])
         self.assertEqual(FORK_SHARED, {})
+
+    def test_bulk_process_files_order(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            files = []
+            for ii, size in enumerate((10, 5000, 300, 0, 70000)):
+                f = os.path.join(d, 'f%d.txt' % ii)
+                open(f, 'w').write('x' * size)
+                files.append(f)
+            files.append(os.path.join(d, 'missing.txt'))
+            args = list(range(len(files)))
+            self.assertEqual(bulk_process_files(_square, args, files, 3), [x * x for x in args])
 
     def test_peak_detection_parallel_equals_serial(self):
         rng = np.random.default_rng(2)

@@ -201,7 +201,7 @@ def stats_detect_elution_peaks(job):
                 __height = min(peak['height'], 1e100)        # cap upper limit and avoid INF
                 peak['snr'] = int(__height/compute_noise_by_flanks(
                                     peak, mass_track['intensity'], noise_data_points,
-                                    min_intensity_threshold, noise_level))
+                                    min_intensity_threshold, noise_level, points_sorted=True))
                 if peak['snr'] >= snr:
                     peak['height'] = int(peak['height'])
                     list_peaks.append(peak)
@@ -211,7 +211,8 @@ def compute_noise_by_flanks(peak,
                             list_intensity,
                             noise_data_points,
                             min_intensity_threshold,
-                            old_noise_level):
+                            old_noise_level,
+                            points_sorted=False):
     """
     Compute noise level by averaging the adjacent nonpeak data points,
     used for SNR (signal-to-noise ratio) calculation.
@@ -230,6 +231,8 @@ def compute_noise_by_flanks(peak,
          minimal intensity threshold used for mass track extraction.
     old_noise_level : float
         fallback value if it fails to collect non-peak data points.
+    points_sorted : bool
+        noise_data_points are known to be sorted (skips the check).
 
     Returns
     -------
@@ -245,17 +248,36 @@ def compute_noise_by_flanks(peak,
     padding, N = 30, 100          # number of half data points to use
     # insert apex into sorted non-peak scans; searchsorted 'left' == sorted(list + [apex]).index(apex)
     noise_data_points = np.asarray(noise_data_points, dtype=np.int64)
-    if noise_data_points.size > 1 and (np.diff(noise_data_points) < 0).any():
+    if not points_sorted and noise_data_points.size > 1 and (np.diff(noise_data_points) < 0).any():
         noise_data_points = np.sort(noise_data_points, kind='stable')
     apex = peak['apex']
     center = int(np.searchsorted(noise_data_points, apex, side='left'))
-    full = np.insert(noise_data_points, center, apex)
-    use_index = np.concatenate((full[center-padding-N: center-padding],
-                                full[center+padding: center+N+padding]))
+    # slices of the non-peak scans with apex inserted at center, without building that array
+    use_index = np.concatenate((
+        _slice_with_inserted(noise_data_points, center, apex, center-padding-N, center-padding),
+        _slice_with_inserted(noise_data_points, center, apex, center+padding, center+N+padding)))
     if use_index.size:
         return max(min_intensity_threshold, (list_intensity[use_index]+1).mean())
     else:
         return old_noise_level
+
+def _slice_with_inserted(points, center, value, start, stop):
+    """
+    np.insert(points, center, value)[start:stop] (Python slice semantics, incl. negative start or stop),
+    without building the inserted array.
+    """
+    start, stop, _ = slice(start, stop).indices(len(points) + 1)
+    parts = []
+    if start < min(stop, center):
+        parts.append(points[start:min(stop, center)])
+    if start <= center < stop:
+        parts.append(np.array([value], dtype=points.dtype))
+    if stop > max(start, center + 1):
+        parts.append(points[max(start, center + 1) - 1: stop - 1])
+    if not parts:
+        return points[:0]
+    return parts[0] if len(parts) == 1 else np.concatenate(parts)
+
 
 def audit_mass_track(list_intensity,
                      min_fwhm,
