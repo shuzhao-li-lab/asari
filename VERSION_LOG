@@ -1,3 +1,12 @@
+v2.1.10 -> v2.1.11
+    Peak shape by closed-form Gaussian estimate (parameter peak_shape_method 'grid', default): for all candidate
+        peaks of a mass track together (peaks.gaussian_shape_grid), center and sigma from a grid around the apex and
+        the half-maximum width, height by least squares, then two Gauss-Newton steps; was a least-squares fit per peak
+        (leastsq), kept as peak_shape_method 'fit' (results identical to v2.1.10).
+        Elution peak detection ~40% faster (GC, 10 cores: 2.65 -> 1.55 s). Features differ slightly from v2.1.10:
+        0.13-0.62% of features not detected and a few new ones on test sets, mostly near the gaussian_shape cutoff;
+        goodness_fitting differs at 2 decimals for 1-2% of features; peak bounds changed for <10 features per set.
+
 v2.1.9 -> v2.1.10
     Fast mzML reader (asari.mzml_reader) for mass track extraction and MS/MS extraction: MS1 spectra decoded
         directly from the memory-mapped file (byte search of <spectrum> elements, cvParams by regular expressions,

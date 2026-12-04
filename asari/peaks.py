@@ -146,6 +146,7 @@ def stats_detect_elution_peaks(job):
     wlen = parameters['wlen']
     snr = parameters['signal_noise_ratio']
     peakshape = parameters['gaussian_shape']
+    shape_method = parameters.get('peak_shape_method', 'grid')
     min_prominence_ratio = 0.02
     min_prominence_threshold = parameters['min_prominence_threshold']
 
@@ -161,16 +162,28 @@ def stats_detect_elution_peaks(job):
     if __selected_scans__.any():
         ROIs = get_ROIs(__selected_scans__, min_fwhm + 2)
         if ROIs:
+            # candidate peaks of all ROIs, then peak shapes evaluated together for the track
+            roi_candidates, shape_items = [], []
             for R in ROIs:
                 if len(R) < 3 * min_fwhm:       # extend if too short - help narrow peaks
                     R = extend_ROI(R, number_of_scans)
                 list_intensity_roi = list_intensity[R]
-                peaks = detect_evaluate_peaks_on_roi(
-                            list_intensity_roi, R,
-                            min_peak_height, min_peak_ratio, min_fwhm, min_prominence_threshold, wlen,
-                            snr, peakshape, min_prominence_ratio, noise_level
-                    )
-                list_json_peaks += peaks
+                peaks, properties, candidates = find_roi_peaks(
+                            list_intensity_roi, min_peak_height, min_fwhm, min_prominence_threshold, wlen,
+                            min_prominence_ratio, noise_level)
+                if candidates:
+                    roi_candidates.append((R, list_intensity_roi, peaks, properties, candidates))
+                    shape_items += [(list_intensity_roi, properties['peak_heights'][ii], peaks[ii],
+                                     properties['left_bases'][ii], properties['right_bases'][ii]) for ii in candidates]
+            shapes = iter(evaluate_peak_shapes(shape_items, shape_method))
+            for R, list_intensity_roi, peaks, properties, candidates in roi_candidates:
+                roi_peaks = []
+                for ii in candidates:
+                    _jpeak = evaluate_roi_peak_json_(ii, list_intensity_roi, R, peaks, properties, peakshape, min_fwhm,
+                                                     shape=next(shapes))
+                    if _jpeak:
+                        roi_peaks.append(_jpeak)
+                list_json_peaks += check_overlap_peaks(roi_peaks)
 
             # evaluate and format peaks
             list_cSelectivity, set_peak_datapoints = __peaks_cSelectivity_stats_(list_intensity, list_json_peaks)
@@ -340,7 +353,7 @@ def audit_mass_track(list_intensity,
 def detect_evaluate_peaks_on_roi(list_intensity_roi, rt_numbers_roi,
                     min_peak_height, min_peak_ratio, min_fwhm, min_prominence_threshold, wlen,
                     snr, peakshape, min_prominence_ratio,
-                    noise_level,
+                    noise_level, shape_method='grid',
                     ):
     """
     Return list of peaks based on detection in ROI.
@@ -372,12 +385,37 @@ def detect_evaluate_peaks_on_roi(list_intensity_roi, rt_numbers_roi,
         require ratio of prominence relative to peak height, default 0.05.
     noise_level : float
         estimated noise level on the mass track.
+    shape_method : str
+        peak shape evaluation, 'grid' (default) or 'fit', see evaluate_peak_shapes.
 
     Returns
     -------
     A list of peaks in JSON format.
     """
+    peaks, properties, candidates = find_roi_peaks(list_intensity_roi, min_peak_height, min_fwhm,
+                                                   min_prominence_threshold, wlen, min_prominence_ratio, noise_level)
+    shapes = evaluate_peak_shapes([(list_intensity_roi, properties['peak_heights'][ii], peaks[ii],
+                                    properties['left_bases'][ii], properties['right_bases'][ii]) for ii in candidates],
+                                  shape_method)
     list_peaks = []
+    for ii, shape in zip(candidates, shapes):
+        _jpeak = evaluate_roi_peak_json_(ii, list_intensity_roi, rt_numbers_roi, peaks, properties, peakshape, min_fwhm,
+                                         shape=shape)
+        if _jpeak:
+            list_peaks.append(_jpeak)
+    return check_overlap_peaks(list_peaks)
+
+
+def find_roi_peaks(list_intensity_roi, min_peak_height, min_fwhm, min_prominence_threshold, wlen,
+                   min_prominence_ratio, noise_level):
+    """
+    Peaks on an ROI by scipy find_peaks, before peak shape evaluation (see detect_evaluate_peaks_on_roi).
+
+    Returns
+    -------
+    peaks, properties (as find_peaks, or None if no peak can pass), and candidates:
+    indices of peaks with bases at least min_fwhm + 2 apart, to be evaluated for peak shape.
+    """
     max_intensity = list_intensity_roi.max()
     # ROI dependent prominence, different from full mass track
     min_prominence_threshold = max(min_prominence_threshold,
@@ -388,7 +426,7 @@ def detect_evaluate_peaks_on_roi(list_intensity_roi, rt_numbers_roi,
     # no peak can pass find_peaks (most ROIs): max below height, or prominence (<= max - min) below threshold
     if float(max_intensity) < min_peak_height or \
             float(max_intensity) - float(list_intensity_roi.min()) < min_prominence_threshold:
-        return list_peaks
+        return None, None, []
 
     peaks, properties = find_peaks(list_intensity_roi,
                                     height=min_peak_height,
@@ -404,20 +442,13 @@ def detect_evaluate_peaks_on_roi(list_intensity_roi, rt_numbers_roi,
                                     wlen=None,
                                     )
 
-    for ii in range(peaks.size):
-        if properties['right_bases'][ii] - properties['left_bases'][ii] >= min_fwhm + 2:
-            _jpeak = evaluate_roi_peak_json_(
-                ii, list_intensity_roi, rt_numbers_roi,
-                peaks, properties, peakshape, min_fwhm
-                )
-            if _jpeak:
-                list_peaks.append(_jpeak)
-
-    return check_overlap_peaks(list_peaks)
+    candidates = [ii for ii in range(peaks.size)
+                  if properties['right_bases'][ii] - properties['left_bases'][ii] >= min_fwhm + 2]
+    return peaks, properties, candidates
 
 def evaluate_roi_peak_json_(ii,
                             list_intensity_roi, rt_numbers_roi,
-                            peaks, properties, peakshape, min_fwhm
+                            peaks, properties, peakshape, min_fwhm, shape=None
                             ):
     """
     Return the ii-th peak in peaks with basic properties assigned in a JSON dictionary.
@@ -438,6 +469,9 @@ def evaluate_roi_peak_json_(ii,
         parameters['gaussian_shape'], minimal shape score required for a peak.
     min_fwhm : float
         taken as half of min_timepoints in main parameters.
+    shape : tuple, optional
+        (goodness_fitting, sigma) of the peak, from evaluate_peak_shapes;
+        by Gaussian fit (evaluate_gaussian_peak_on_intensity_list) if not given.
 
     Note
     ----
@@ -448,8 +482,10 @@ def evaluate_roi_peak_json_(ii,
     """
     left_index, right_index = properties['left_bases'][ii], \
         properties['right_bases'][ii]   # index positions on ROI
-    goodness_fitting, sigma = evaluate_gaussian_peak_on_intensity_list(list_intensity_roi,
+    if shape is None:
+        shape = evaluate_gaussian_peak_on_intensity_list(list_intensity_roi,
                 properties['peak_heights'][ii], peaks[ii], left_index, right_index)
+    goodness_fitting, sigma = shape
     if goodness_fitting > peakshape:
         _halfwidth = int(max(abs(sigma), min_fwhm) * 6)
         # sigma needs to be greater than min_fwhm
@@ -633,6 +669,109 @@ def fit_gaussian__(xx, yy, p0):
     if ier not in (1, 2, 3, 4):
         raise RuntimeError("Optimal parameters not found in Gaussian fit.")
     return popt
+
+
+def evaluate_peak_shapes(items, method='grid'):
+    """
+    Peak shape (goodness of fitting to a Gaussian model, as R^2, and sigma) of peaks.
+
+    Parameters
+    ----------
+    items : list[tuple]
+        (intensity_list, height, apex, left, right) per peak, as evaluate_gaussian_peak_on_intensity_list.
+    method : str
+        'grid' (default): gaussian_shape_grid on all peaks together, closed form (no iterative fit), fast;
+        R^2 close to the least-squares fit (shape cutoff agrees for 99.8% of peaks on test data).
+        'fit': least-squares Gaussian fit per peak (evaluate_gaussian_peak_on_intensity_list), as asari <= 2.1.10.
+
+    Returns
+    -------
+    list of (goodness_fitting, sigma), co-indexed with items.
+    """
+    if not items:
+        return []
+    if method == 'fit':
+        return [evaluate_gaussian_peak_on_intensity_list(*item) for item in items]
+    if method != 'grid':
+        raise ValueError("peak_shape_method must be 'grid' or 'fit'.")
+    xs = [np.arange(left, right + 1) for _, _, _, left, right in items]
+    ys = [np.asarray(item[0][x], dtype=np.float64) for item, x in zip(items, xs)]
+    goodness, sigma = gaussian_shape_grid(xs, ys, [item[2] for item in items])
+    return list(zip(goodness, sigma))
+
+
+_GRID_MU_OFFSETS = np.arange(-3, 3.01, 1.0)                              # scans around the apex
+_GRID_SIGMA_FACTORS = np.exp(np.linspace(np.log(0.6), np.log(3), 6))     # around sigma from half maximum
+
+
+def gaussian_shape_grid(xs, ys, apexes, steps=2):
+    """
+    Goodness of fitting to a Gaussian model (R^2) and sigma for many peaks at once, without iterative fitting.
+    The Gaussian center (apex +/- 3 scans) and sigma (0.6 to 3 times the estimate from points above half maximum)
+    are taken from a grid, the height by least squares in closed form; from the best grid point,
+    Gauss-Newton steps on (height, center, sigma) are kept where they reduce the residuals.
+    All peaks are computed together as arrays (padded to the longest peak).
+
+    Parameters
+    ----------
+    xs : list[np.array]
+        x values (scan positions) of each peak.
+    ys : list[np.array]
+        intensity values of each peak.
+    apexes : list[float]
+        apex position of each peak.
+    steps : int
+        number of Gauss-Newton steps.
+
+    Returns
+    -------
+    goodness_fitting, sigma : np.array, co-indexed with peaks.
+    Peaks with fewer than 3 points or constant intensity get goodness_fitting 0.
+    """
+    B = len(xs)
+    L = max(len(x) for x in xs)
+    X, Y, W = np.zeros((B, L)), np.zeros((B, L)), np.zeros((B, L))
+    for k, (x, y) in enumerate(zip(xs, ys)):
+        X[k, :len(x)], Y[k, :len(x)], W[k, :len(x)] = x, y, 1
+    npts = W.sum(1)
+    ymean = (Y * W).sum(1) / np.maximum(npts, 1)
+    ss = (((Y - ymean[:, None]) * W) ** 2).sum(1)
+    # sigma estimate from the number of points above half maximum (full width at half maximum / 2.355)
+    above = ((Y >= 0.5 * Y.max(1)[:, None]) & (W > 0)).sum(1)
+    sig = (np.maximum(above, 1) / 2.3548)[:, None] * _GRID_SIGMA_FACTORS[None, :]     # (B, S)
+    mu = np.asarray(apexes, dtype=np.float64)[:, None] + _GRID_MU_OFFSETS[None, :]    # (B, M)
+    d = X[:, None, None, :] - mu[:, None, :, None]                                     # (B, 1, M, L)
+    g = np.exp(-d * d / (2 * sig[:, :, None, None] ** 2)) * W[:, None, None, :]        # (B, S, M, L)
+    gy = (g * Y[:, None, None, :]).sum(-1)
+    gg = np.maximum((g * g).sum(-1), 1e-300)
+    sse = (Y * Y).sum(1)[:, None, None] - gy * gy / gg                                 # at least-squares height
+    ks, km = np.unravel_index(sse.reshape(B, -1).argmin(1), sse.shape[1:])
+    rows = np.arange(B)
+    P = np.stack((gy[rows, ks, km] / gg[rows, ks, km], mu[rows, km], sig[rows, ks]), 1)
+    best = sse[rows, ks, km]
+    with np.errstate(all='ignore'):
+        for _ in range(steps):
+            a, m, s = P[:, :1], P[:, 1:2], P[:, 2:3]
+            dd = X - m
+            e = np.exp(-dd * dd / (2 * s * s)) * W
+            J = np.empty((B, L, 3))
+            J[:, :, 0] = e
+            J[:, :, 1] = a * e * dd / (s * s)
+            J[:, :, 2] = J[:, :, 1] * dd / s
+            A = np.einsum('bli,blj->bij', J, J)
+            grad = np.einsum('bli,bl->bi', J, a * e - Y * W)
+            ok = np.isfinite(A).all((1, 2)) & np.isfinite(grad).all(1)
+            ok[ok] = np.abs(np.linalg.det(A[ok])) > 0
+            if not ok.any():
+                break
+            Q = P.copy()
+            Q[ok] = P[ok] - np.linalg.solve(A[ok], grad[ok][:, :, None])[:, :, 0]
+            dq = X - Q[:, 1:2]
+            sse_q = (((Q[:, :1] * np.exp(-dq * dq / (2 * Q[:, 2:3] ** 2)) - Y) * W) ** 2).sum(1)
+            better = ok & np.isfinite(sse_q) & (sse_q < best)
+            P[better], best[better] = Q[better], sse_q[better]
+        goodness = np.where((ss > 0) & (npts >= 3), 1 - best / np.where(ss > 0, ss, 1), 0.0)
+    return goodness, np.abs(P[:, 2])
 
 
 def get_gaussian_peakarea_on_intensity_list(intensity_list, left, right):
