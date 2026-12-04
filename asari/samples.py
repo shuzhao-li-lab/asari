@@ -33,6 +33,26 @@ def encode_mass_tracks(list_mass_tracks):
     }
 
 
+def encode_sparse_mass_tracks(meta, tracks, rt_length):
+    """
+    As encode_mass_tracks, from mass tracks already sparse: meta (list of dicts without 'intensity') and
+    tracks ((scan indices, values) per track, as chromatograms.sparse_track_from_points), co-indexed.
+    Same result as encode_mass_tracks on the dense tracks of rt_length.
+    """
+    if not meta:
+        rt_length = 0
+    idx_dtype = np.uint16 if rt_length <= 65536 else np.int32
+    return {
+        'format': SPARSE_FORMAT,
+        'rt_length': rt_length,
+        'dtype': str(np.dtype(tracks[0][1].dtype)) if meta else 'float32',
+        'meta': meta,
+        'offsets': np.cumsum([0] + [len(i) for i, _ in tracks]).astype(np.int64),
+        'index': np.concatenate([i for i, _ in tracks]).astype(idx_dtype) if meta else np.zeros(0, idx_dtype),
+        'values': np.concatenate([v for _, v in tracks]) if meta else np.zeros(0, np.float32),
+    }
+
+
 def decode_mass_tracks(encoded):
     """
     Decode sparse mass tracks from encode_mass_tracks to list_mass_tracks with dense intensity arrays.

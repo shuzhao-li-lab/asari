@@ -41,6 +41,7 @@ PARAMETERS = {
     'wlen': 25,                         # window size for evaluating prominence in peaks. Important to resolve clustered narrow peaks.
     'autoheight': False,                # min_peak_height can be estimated automatically by setting autoheight on in CLI
     'gaussian_shape': 0.5,              # min cutoff of goodness of fitting to Gauss model
+    'peak_shape_method': 'grid',        # goodness of fitting to Gauss model: 'grid' (fast, closed form) or 'fit' (least squares)
     'peak_area': 'sum',                 # `sum` for simple sum, `auc` for area under the curve, `gauss` for gaussian
 
     # autoheight parameters

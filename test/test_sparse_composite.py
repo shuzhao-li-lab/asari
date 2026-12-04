@@ -145,6 +145,27 @@ class TestCompositeMapSparse(unittest.TestCase):
         self.assertEqual(n_spectra, expected_n)
         self.assertTrue(all('sample' in sp for t in cmap.composite_mass_tracks.values() for sp in t['ms2_spectra']))
 
+    def test_parallel_accumulation(self):
+        # composite tracks by worker processes on row blocks (incl. satellite rows, staging overflow) equal serial
+        import asari.constructors as C
+        results = {}
+        for label, cores, staging in (('serial', 1, None), ('parallel', 3, None), ('overflow', 3, 1)):
+            cmap = _composite_map(self.samples, self.mass_grid, self.width, self.satellites)
+            cmap.experiment.parameters['multicores'] = cores
+            original = C._staging_bytes
+            if staging is not None:
+                C._staging_bytes = lambda *a: staging          # no sample fits: added in the main process
+            try:
+                cmap.build_composite_tracks()
+            finally:
+                C._staging_bytes = original
+            results[label] = (cmap.composite_intensity.copy(),
+                              {k: [sp['id'] for sp in t['ms2_spectra']] for k, t in cmap.composite_mass_tracks.items()})
+        for label in ('parallel', 'overflow'):
+            np.testing.assert_array_equal(results[label][0], results['serial'][0])
+            self.assertEqual(results[label][1], results['serial'][1])
+        self.assertGreater(results['serial'][0].sum(), 0)
+
     def test_parallel_rt_calibration(self):
         # calibrate_sample_RT in forked workers: results, rt_standards_records and log applied in sample order
         def fake_calibrate(cmap, SM, tracks, calibration_fuction=None, **kwargs):
@@ -192,7 +213,16 @@ class TestCompositeMapSparse(unittest.TestCase):
             got = cmap.extract_peak_area_sum_sparse(S, S.get_sparse_masstracks(), features)
             np.testing.assert_allclose(got, expected, rtol=1e-12, atol=1e-6)
             np.testing.assert_allclose(cmap.extract_peak_area_sum_sparse(S), expected, rtol=1e-12, atol=1e-6)
-        # generate_feature_table uses the sparse path for 'sum'
+        # generate_feature_table: serial (sparse path for 'sum') and parallel samples give the same table
+        tables = {}
+        for cores in (1, 3):
+            for method in ('sum', 'auc'):
+                cmap.experiment.parameters.update({'multicores': cores, 'peak_area': method})
+                cmap.generate_feature_table()
+                tables[(cores, method)] = cmap.FeatureTable.copy()
+        self.assertTrue(tables[(1, 'sum')].equals(tables[(3, 'sum')]))
+        self.assertTrue(tables[(1, 'auc')].equals(tables[(3, 'auc')]))
+        cmap.experiment.parameters.update({'multicores': 1, 'peak_area': 'sum'})
         cmap.generate_feature_table()
         for S in self.samples:
             np.testing.assert_allclose(cmap.FeatureTable[S.name].to_numpy(),

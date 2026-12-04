@@ -67,6 +67,39 @@ def bulk_process(command, arguments, jobs_per_worker=False):
         return client.starmap(command, [(arg,) for arg in arguments])
 
 
+def bulk_process_files(command, arguments, files, jobs_per_worker=False):
+    """
+    Multiprocessing of one job per input file, as bulk_process, with dynamic scheduling for load balance:
+    jobs are sent one at a time (chunksize 1), largest files first, so that no worker is left with a long tail
+    (e.g. a chunk of files on a slower core). Results are returned in the order of arguments.
+
+    Parameters
+    ----------
+    command : function
+        worker function taking one argument.
+    arguments : list
+        one argument per job.
+    files : list[str]
+        input file of each job, co-indexed with arguments; file size sets the job order.
+    jobs_per_worker : int
+        number of worker processes, as parameters['multicores'].
+    """
+    def size(f):
+        try:
+            return os.path.getsize(f)
+        except (OSError, TypeError):
+            return 0
+    order = sorted(range(len(arguments)), key=lambda ii: -size(files[ii]))
+    n_workers = get_number_of_workers(jobs_per_worker)
+    ctx = mp.get_context('fork') if platform != 'win32' else mp.get_context()
+    with ctx.Pool(n_workers) as client:
+        results = client.map(command, [arguments[ii] for ii in order], chunksize=1)
+    ordered = [None] * len(arguments)
+    for ii, r in zip(order, results):
+        ordered[ii] = r
+    return ordered
+
+
 def get_number_of_workers(multicores):
     """
     Number of worker processes from parameters['multicores']:

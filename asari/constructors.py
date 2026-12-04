@@ -5,7 +5,10 @@ Classes of MassGrid and CompositeMap.
 import os
 import io
 import csv
+import mmap
 import contextlib
+import multiprocessing as mp
+from sys import platform
 from functools import partial
 
 import pandas as pd
@@ -96,6 +99,124 @@ def _calibrate_samples_RT_batch(batch):
                         'rt_landmarks': SM.rt_landmarks, 'is_rt_aligned': SM.is_rt_aligned,
                         'rt_standards_records': cmap.rt_standards_records[n_records:], 'log': log.getvalue()})
     return results
+
+
+def _extract_peak_areas_batch(batch):
+    """
+    Worker of CompositeMap.generate_feature_table: peak areas of all features in samples (by index) in
+    FORK_SHARED, as in the serial path (extract_peak_area_sum_sparse for 'sum', else extract_features_per_sample).
+    """
+    cmap, samples, method, features = (FORK_SHARED['cmap'], FORK_SHARED['samples'],
+                                       FORK_SHARED['method'], FORK_SHARED['features'])
+    results = []
+    for ii in batch:
+        if method == 'sum':
+            results.append(cmap.extract_peak_area_sum_sparse(samples[ii], None, features))
+        else:
+            function = {'auc': cmap.get_peak_area_auc, 'gauss': cmap.get_peak_area_gaussian}[method]
+            results.append(cmap.extract_features_per_sample(samples[ii], function))
+    return results
+
+
+# data shared with forked workers of _ParallelCompositeAccumulator
+_ACCUMULATOR_SHARED = {}
+
+
+def _accumulate_rows_task(task):
+    """
+    Worker of _ParallelCompositeAccumulator: add RT remapped sparse mass tracks of one sample, from a staging slot,
+    to the rows lo..hi-1 of the shared composite matrix (add_remapped_sparse_tracks).
+    """
+    slot, desc, lo, hi, n_src = task
+    buffer = _ACCUMULATOR_SHARED['slots'][slot]
+    a = {name: np.frombuffer(buffer, dtype=np.dtype(dt), count=n, offset=offset)
+         for name, (dt, offset, n) in desc.items()}
+    i0, i1 = np.searchsorted(a['rows'], [lo, hi])
+    if i1 > i0:
+        add_remapped_sparse_tracks(_ACCUMULATOR_SHARED['composite'], a['rows'][i0:i1], a['track_ids'][i0:i1],
+                                   a['offsets'], a['index'], a['values'], n_src, a['dst'], a['src'])
+
+
+def _staging_bytes(samples, n_rows, rt_length):
+    """
+    Bytes of a staging slot of _ParallelCompositeAccumulator: the largest sample's sparse mass tracks
+    (bounded by its intermediate file size, or its in-memory arrays), plus rows, track_ids, dst and src.
+    A sample that does not fit is added in the main process.
+    """
+    largest = 0
+    for SM in samples:
+        stored = getattr(SM, '_stored_mass_tracks', None)
+        if isinstance(stored, dict) and 'values' in stored:
+            size = stored['offsets'].nbytes + stored['index'].nbytes + stored['values'].nbytes
+        else:
+            try:
+                size = os.path.getsize(SM.data_location)
+            except (OSError, TypeError, AttributeError):
+                size = 0
+        largest = max(largest, size)
+    return largest + 16 * n_rows + 16 * rt_length + 1024
+
+
+class _ParallelCompositeAccumulator:
+    """
+    Composite mass tracks accumulated by worker processes, each on blocks of rows (MassGrid rows).
+    The composite matrix and two staging slots (sample data) are shared memory (anonymous mmap), created before
+    the worker processes are forked. Per sample: stage() copies the sample's sparse mass tracks to a free slot,
+    launch() starts the row blocks after the previous sample is complete (wait()), so every composite cell
+    receives its values in sample order and float32 sums are the same as serial addition.
+    The main process prepares the next sample while workers add the current one.
+    """
+    def __init__(self, shape, dtype, slot_bytes, multicores):
+        n_workers = get_number_of_workers(multicores)
+        dtype = np.dtype(dtype)
+        n = int(shape[0]) * int(shape[1])
+        self._composite_buffer = mmap.mmap(-1, max(n * dtype.itemsize, 1))
+        self.composite = np.frombuffer(self._composite_buffer, dtype=dtype, count=n).reshape(shape)
+        self._slots = [mmap.mmap(-1, max(int(slot_bytes), 1)) for _ in range(2)]
+        n_blocks = max(1, min(int(shape[0]), 2 * n_workers))         # more blocks than workers, for balance
+        self._bounds = np.linspace(0, shape[0], n_blocks + 1).round().astype(int)
+        self._next_slot, self._pending = 0, None
+        _ACCUMULATOR_SHARED.update(composite=self.composite, slots=self._slots)
+        self._pool = mp.get_context('fork').Pool(n_workers)
+
+    def stage(self, rows, track_ids, tracks, dst, src):
+        """Copy a sample to the next slot; returns its layout, or None if it does not fit (add in main process)."""
+        arrays = [('rows', np.asarray(rows, dtype=np.int64)), ('track_ids', np.asarray(track_ids, dtype=np.int64)),
+                  ('offsets', tracks.offsets), ('index', tracks.index), ('values', tracks.values),
+                  ('dst', dst), ('src', src)]
+        buffer = self._slots[self._next_slot]
+        layout, offset = {}, 0
+        for name, a in arrays:
+            layout[name] = (a.dtype.str, offset, a.size)
+            offset += -(-a.nbytes // 64) * 64
+        if offset > len(buffer):
+            return None
+        for name, a in arrays:
+            dt, off, n = layout[name]
+            np.frombuffer(buffer, dtype=a.dtype, count=n, offset=off)[:] = a
+        slot = self._next_slot
+        self._next_slot ^= 1            # the other slot is used by the running sample
+        return slot, layout, tracks.rt_length
+
+    def launch(self, staged):
+        """Add a staged sample (after wait()), rows in blocks by the worker processes."""
+        slot, layout, n_src = staged
+        tasks = [(slot, layout, lo, hi, n_src) for lo, hi in zip(self._bounds[:-1], self._bounds[1:])]
+        self._pending = self._pool.map_async(_accumulate_rows_task, tasks, chunksize=1)
+
+    def wait(self):
+        """Wait until the launched sample is complete."""
+        if self._pending is not None:
+            pending, self._pending = self._pending, None
+            pending.get()
+
+    def close(self):
+        try:
+            self.wait()
+        finally:
+            self._pool.close()
+            self._pool.join()
+            _ACCUMULATOR_SHARED.clear()
 
 
 def read_rt_standards(infile):
@@ -905,8 +1026,6 @@ class CompositeMap:
         collect_precursors = self.experiment.parameters.get('precursor_features', False)
         precursor_rt_window = self.experiment.parameters.get('precursor_rt_window', 5)
         self.ms2_precursors = {}
-        # one 2D array for all composite tracks, rows in MassGrid order; self.rt_length defines max rt number
-        self.composite_intensity = np.zeros((len(mzlist), self.rt_length), dtype=INTENSITY_DATA_TYPE)
         _comp_ms2 = {k: [] for k in mzlist}
 
         # add to export mz and rtime of good reference landmarks
@@ -929,6 +1048,45 @@ class CompositeMap:
         #  do not use bulk_process, too much slower than loading each pickle, which is limited by disk io anyway;
         #  the next sample is loaded in a background thread (prefetch_sparse_masstracks)
         #
+        # one 2D array for all composite tracks, rows in MassGrid order; self.rt_length defines max rt number.
+        # Accumulated by worker processes on blocks of rows (_ParallelCompositeAccumulator) if multiple cores,
+        # samples in order (same float32 sums as serial), else in this process.
+        accumulator = None
+        multicores = self.experiment.parameters.get('multicores')
+        if platform != 'win32' and len(self.experiment.all_samples) > 1 and get_number_of_workers(multicores) > 1:
+            accumulator = _ParallelCompositeAccumulator(
+                (len(mzlist), self.rt_length), INTENSITY_DATA_TYPE,
+                _staging_bytes(self.experiment.all_samples, len(mzlist), self.rt_length), multicores)
+            self.composite_intensity = accumulator.composite
+        else:
+            self.composite_intensity = np.zeros((len(mzlist), self.rt_length), dtype=INTENSITY_DATA_TYPE)
+        # (created after the RT calibration pool: no fork while the accumulator's pool threads run)
+        try:
+            self._accumulate_samples(mzlist, _comp_ms2, calibrations, cal_kwargs, accumulator,
+                                     collect_precursors, precursor_rt_window)
+        finally:
+            if accumulator is not None:
+                accumulator.close()
+
+        result = {}
+        for row, k in enumerate(mzlist):
+            result[k] = { 'id_number': k, 'mz': mzDict[k],
+                         'intensity': self.composite_intensity[row],    # MS1 intensity vector, view of row
+                         'ms2_spectra': _comp_ms2[k],   # MS2 spectra list
+                          }
+
+        self.composite_mass_tracks = result
+        self.export_rt_standards_report()
+
+    def _accumulate_samples(self, mzlist, _comp_ms2, calibrations, cal_kwargs, accumulator,
+                            collect_precursors, precursor_rt_window):
+        """
+        Per sample, in order: apply (or run) RT calibration, add RT remapped mass tracks to self.composite_intensity,
+        collect MS/MS spectra (and precursors). Part of build_composite_tracks.
+        Mass tracks are added by accumulator (worker processes, rows in blocks) if given, else in this process;
+        a sample is added after the previous sample is complete, so that sums are the same as serial.
+        """
+        row_of = {k: row for row, k in enumerate(mzlist)}
         for SM, list_mass_tracks in prefetch_sparse_masstracks(self.experiment.all_samples):
             print("   ", SM.name)
 
@@ -951,47 +1109,54 @@ class CompositeMap:
 
             # option to skip sample if not aligned
             if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned:
-                _col = self.MassGrid[SM.name].to_dict()     # avoid per-track pandas lookups
                 _satellites = self.satellite_tracks.get(SM.name, {})
                 # RT remap index, once per sample; equivalent to remap_intensity_track per track
                 dst, src = build_remap_index(SM.rt_cal_dict, list_mass_tracks.rt_length, self.rt_length)
-                rows, track_ids = [], []
-                for row, k in enumerate(mzlist):
-                    ref_index = _col[k]
-                    if not pd.isna(ref_index): # ref_index can be NA
-                        ref_index = int(ref_index)
-                        if _satellites.get(k):
-                            # merged with satellite tracks (get_sample_track), dense
-                            _this_track = self.get_sample_track(SM.name, list_mass_tracks, k, ref_index)
-                            self.composite_intensity[row][dst] += _this_track['intensity'][src].astype(
-                                INTENSITY_DATA_TYPE, copy=False)
-                        else:
-                            # added from sparse data below; track metadata only here
-                            _this_track = list_mass_tracks.meta[ref_index]
-                            rows.append(row)
-                            track_ids.append(ref_index)
-                        if _this_track['ms2_spectra']:
-                            for spec in _this_track['ms2_spectra']:
-                                spec['sample'] = SM.name
-                            _comp_ms2[k] += _this_track['ms2_spectra']
-                            if collect_precursors:
-                                if 'intensity' not in _this_track:
-                                    _this_track = list_mass_tracks[ref_index]
-                                self.ms2_precursors.setdefault(k, []).extend(
-                                    self._get_precursors(SM, _this_track, precursor_rt_window))
-                add_remapped_sparse_tracks(self.composite_intensity, rows, track_ids,
-                                           list_mass_tracks.offsets, list_mass_tracks.index,
-                                           list_mass_tracks.values, list_mass_tracks.rt_length, dst, src)
-
-        result = {}
-        for row, k in enumerate(mzlist):
-            result[k] = { 'id_number': k, 'mz': mzDict[k],
-                         'intensity': self.composite_intensity[row],    # MS1 intensity vector, view of row
-                         'ms2_spectra': _comp_ms2[k],   # MS2 spectra list
-                          }
-
-        self.composite_mass_tracks = result
-        self.export_rt_standards_report()
+                # sample track per MassGrid row (positions as mzlist), NaN if none
+                _col = self.MassGrid[SM.name].to_numpy(dtype=np.float64, na_value=np.nan)
+                mapped = np.flatnonzero(~np.isnan(_col))
+                is_satellite = np.zeros(len(mzlist), dtype=bool)
+                if _satellites:
+                    is_satellite[[row_of[k] for k, v in _satellites.items() if v and k in row_of]] = True
+                rows = mapped[~is_satellite[mapped]]
+                track_ids = _col[rows].astype(np.int64)
+                # rows to visit for MS/MS spectra or satellites, in row order
+                has_ms2 = np.fromiter((bool(m['ms2_spectra']) for m in list_mass_tracks.meta), dtype=bool,
+                                      count=len(list_mass_tracks.meta))
+                visit = mapped[is_satellite[mapped] | has_ms2[_col[mapped].astype(np.int64)]]
+                satellite_rows = []
+                for row in visit.tolist():
+                    k = mzlist[row]
+                    ref_index = int(_col[row])
+                    if is_satellite[row]:
+                        # merged with satellite tracks (get_sample_track), dense, added below
+                        _this_track = self.get_sample_track(SM.name, list_mass_tracks, k, ref_index)
+                        satellite_rows.append((row, _this_track['intensity']))
+                    else:
+                        _this_track = list_mass_tracks.meta[ref_index]     # track metadata only
+                    if _this_track['ms2_spectra']:
+                        for spec in _this_track['ms2_spectra']:
+                            spec['sample'] = SM.name
+                        _comp_ms2[k] += _this_track['ms2_spectra']
+                        if collect_precursors:
+                            if 'intensity' not in _this_track:
+                                _this_track = list_mass_tracks[ref_index]
+                            self.ms2_precursors.setdefault(k, []).extend(
+                                self._get_precursors(SM, _this_track, precursor_rt_window))
+                staged = accumulator.stage(rows, track_ids, list_mass_tracks, dst, src) \
+                    if accumulator is not None and len(rows) else None
+                if accumulator is not None:
+                    accumulator.wait()                  # previous sample complete
+                for row, intensity in satellite_rows:
+                    self.composite_intensity[row][dst] += intensity[src].astype(INTENSITY_DATA_TYPE, copy=False)
+                if staged is not None:
+                    accumulator.launch(staged)
+                else:
+                    add_remapped_sparse_tracks(self.composite_intensity, rows, track_ids,
+                                               list_mass_tracks.offsets, list_mass_tracks.index,
+                                               list_mass_tracks.values, list_mass_tracks.rt_length, dst, src)
+        if accumulator is not None:
+            accumulator.wait()
 
     @staticmethod
     def _get_precursors(sample, track, window):
@@ -1601,9 +1766,18 @@ class CompositeMap:
         FeatureTable = pd.DataFrame(self.FeatureList)
         samples = [SM for SM in self.experiment.all_samples
                    if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned]
-        if self.experiment.parameters['peak_area'] == 'sum':
+        method = self.experiment.parameters['peak_area']
+        features = self.get_feature_index_arrays() if method == 'sum' else None
+        multicores = self.experiment.parameters.get('multicores')
+        if len(samples) > 1 and get_number_of_workers(multicores) > 1:
+            # samples in parallel (forked workers load their samples), columns in sample order
+            areas = fork_process_shared(_extract_peak_areas_batch,
+                                        {'cmap': self, 'samples': samples, 'method': method, 'features': features},
+                                        len(samples), multicores)
+            for SM, values in zip(samples, areas):
+                FeatureTable[SM.name] = values
+        elif method == 'sum':
             # from sparse mass tracks, next sample loaded in a background thread
-            features = self.get_feature_index_arrays()
             for SM, tracks in prefetch_sparse_masstracks(samples):
                 FeatureTable[SM.name] = self.extract_peak_area_sum_sparse(SM, tracks, features)
         else:

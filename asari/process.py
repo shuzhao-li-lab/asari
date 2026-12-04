@@ -18,9 +18,9 @@ from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
 from .mass_functions import all_mass_paired_mapping
 from .experiment import ext_Experiment
-from .chromatograms import extract_massTracks_, extract_ms2_spectra_
-from .utils import bulk_process
-from .samples import encode_mass_tracks
+from .chromatograms import extract_massTracks_, extract_ms2_spectra_, sparse_track_max
+from .utils import bulk_process_files
+from .samples import encode_sparse_mass_tracks
 
 GROUPED_WORKFLOWS = ('LC', 'GC', 'LCMSMS')
 
@@ -386,7 +386,7 @@ def workflow_setup_MSMS(list_input_files, parameters):
         pass
 
     iters = [(sid, sam['input_file'], parameters) for sid, sam in sample_registry.items()]
-    results = bulk_process(single_sample_MS2_, iters, jobs_per_worker=parameters['multicores'])
+    results = bulk_process_files(single_sample_MS2_, iters, [job[1] for job in iters], jobs_per_worker=parameters['multicores'])
     for sid, status, acquisition_time, ms2_spectra in results:
         sam = sample_registry[sid]
         sam['name'] = os.path.basename(sam['input_file']).replace('.mzML', '')
@@ -447,9 +447,10 @@ def batch_EIC_from_samples_(sample_registry, parameters):
     -------
     dict, {sample_id: dict of sample_registry fields}, from ``single_sample_EICs_``.
     """
-    return dict(bulk_process(single_sample_EICs_,
-                             make_iter_parameters(sample_registry, parameters),
-                             jobs_per_worker=parameters['multicores']))
+    iters = make_iter_parameters(sample_registry, parameters)
+    # one file per job, largest first (load balance), results in sample order
+    return dict(bulk_process_files(single_sample_EICs_, iters, [job[1] for job in iters],
+                                   jobs_per_worker=parameters['multicores']))
 
 def single_sample_EICs_(job):
     """
@@ -483,8 +484,10 @@ def single_sample_EICs_(job):
                     mz_tolerance_ppm=parameters['mz_tolerance_ppm'],
                     min_intensity=parameters['min_intensity_threshold'],
                     min_timepoints=parameters['min_timepoints'],
-                    min_peak_height=parameters['min_peak_height'])
+                    min_peak_height=parameters['min_peak_height'],
+                    sparse=True)        # tracks as (scan indices, values), no dense arrays
         # only audit composite mass tracks that are used for elution peak detection, not here
+        rt_length = len(xdict['rt_numbers'])
 
         track_mzs = [(t[0], ii) for ii, t in enumerate(xdict['tracks'])]    # (mz, id_number)
         # append MS/MS data to tracks by precursor_mz
@@ -500,7 +503,8 @@ def single_sample_EICs_(job):
             else:
                 mz_mapped_dict[ii] = [xdict['ms2_spectra'][jj]]
 
-        new['list_mass_tracks'] = [{'id_number': ii, 'mz': t[0], 'intensity': t[1],
+        # track metadata; intensities are kept sparse (encoded below)
+        new['list_mass_tracks'] = [{'id_number': ii, 'mz': t[0],
                                     'ms2_spectra': mz_mapped_dict.get(ii, [])
                 } for ii, t in enumerate(xdict['tracks'])]
 
@@ -520,8 +524,10 @@ def single_sample_EICs_(job):
         })
 
         # mass tracks are kept sparse, on disk (ondisk mode) or in sample_registry (memory mode),
-        # and decoded to dense arrays by SimpleSample.get_masstracks_and_anchors
-        new['list_mass_tracks'] = encode_mass_tracks(new['list_mass_tracks'])
+        # and decoded to dense arrays by SimpleSample.get_masstracks_and_anchors;
+        # same as encode_mass_tracks on dense tracks
+        new['list_mass_tracks'] = encode_sparse_mass_tracks(new['list_mass_tracks'],
+                                                            [t[1] for t in xdict['tracks']], rt_length)
         data_filepath = outfile
         if parameters['database_mode'] == 'ondisk':
             with open(outfile, 'wb') as f:
@@ -535,7 +541,8 @@ def single_sample_EICs_(job):
             'list_scan_numbers': xdict['rt_numbers'],
             'list_retention_time': xdict['rt_times'],
             'track_mzs': new['track_mzs'],
-            'track_max_intensity': np.array([t[1].max() for t in xdict['tracks']], dtype=np.float32),
+            'track_max_intensity': np.array([sparse_track_max(t[1], rt_length) for t in xdict['tracks']],
+                                            dtype=np.float32),
             'number_anchor_mz_pairs': new['number_anchor_mz_pairs'],
             'anchor_mz_pairs': anchor_mz_pairs,
             'acquisition_time': new['acquisition_time'],

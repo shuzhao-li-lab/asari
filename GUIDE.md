@@ -457,7 +457,7 @@ Selectivity is tracked for
 
    g. Peak detection on a segment of signals. Asari uses a simple local maxima method (scipy.signal.find_peaks), with prominence control that is dynamically determined on each mass track then each segment. Prominence is the vertical distance from a peak top to its lowest contour line. Prominence is calculated in a series of steps: the initial value is 1/3 of min_peak_height; then the greater of prominence and the noise level of a track is used as the new prominence; if the segment is high-intensity and high-noise, the greater of prominence and 5% of max intensity is used as the new prominence. Another parameter, min_peak_height, applies to this method. The parameter min_timepoints is used for controlling both distance between peaks and peak width. The prominence is computed on a sliding window size (default 25 scans). The parameters other than prominence are fairly robust at their default values. See `peaks.stats_detect_elution_peaks`, `peaks.detect_evaluate_peaks_on_roi`.
 
-   h. The detected elution peaks are evaluated for peakshape, cSelectivity and SNR. The default filters are set low for these values, so that users can decide on their filtering on the feature table. See `peaks.evaluate_gaussian_peak_on_intensity_list`, `peaks.__peaks_cSelectivity_stats_`, `peaks.compute_noise_by_flanks`. The peaks passing the thresholds (default SNR > 2 and peakshape > 0.5) are reported in a JSON format, with link to the composite mass track identifier.
+   h. The detected elution peaks are evaluated for peakshape, cSelectivity and SNR. The default filters are set low for these values, so that users can decide on their filtering on the feature table. Peak shape is the goodness of fitting to a Gaussian model (R^2, `goodness_fitting`, cutoff gaussian_shape), whose standard deviation also limits the peak boundaries to +/- 6 standard deviations. By default (peak_shape_method 'grid') the Gaussian model is estimated in closed form for all candidate peaks of a mass track together: center and standard deviation from a grid around the apex and the half-maximum width, height by least squares, refined by two Gauss-Newton steps. This is much faster than an iterative least-squares fit with nearly the same result (0.1-0.6% of features differ on test data, mostly near the gaussian_shape cutoff); peak_shape_method 'fit' uses the least-squares fit of earlier versions. See `peaks.evaluate_peak_shapes`, `peaks.gaussian_shape_grid`, `peaks.evaluate_gaussian_peak_on_intensity_list`, `peaks.__peaks_cSelectivity_stats_`, `peaks.compute_noise_by_flanks`. The peaks passing the thresholds (default SNR > 2 and peakshape > 0.5) are reported in a JSON format, with link to the composite mass track identifier.
 
 7. Feature assignment
 
@@ -714,8 +714,10 @@ because asari does not allow ambiguous mass tracks within a data file.
 
 ### Multi-core processing
 Python classes are not easy for parallel computing. Therefore, we use JSON and individual functions to facilitate multiprocessing.
-Two steps are parallel computed (`-c/--multicores`, default 0 for all CPU cores): extraction of mass tracks and peak detection.
-The m/z alignment (in MassGrid) and RT alignment use a single CPU core.
+Five steps are parallel computed (`-c/--multicores`, default 0 for all CPU cores): extraction of mass tracks (one file per job, largest files first),
+RT calibration of samples, building composite mass tracks (worker processes on blocks of mass tracks, samples added in order
+so that sums are the same as serial), elution peak detection on composite mass tracks, and peak areas per sample.
+The m/z alignment (in MassGrid) uses a single CPU core.
 
 ## Performance
 
