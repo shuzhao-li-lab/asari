@@ -61,10 +61,49 @@ def bulk_process(command, arguments, jobs_per_worker=False):
 
     Not considering distributed computing (e.g. dask) because it's easier to parallelize projects than computing.
     """
-    n_workers = jobs_per_worker if (jobs_per_worker and jobs_per_worker != 'auto') else mp.cpu_count()
+    n_workers = get_number_of_workers(jobs_per_worker)
     ctx = mp.get_context('fork') if platform != 'win32' else mp.get_context()
     with ctx.Pool(n_workers) as client:
         return client.starmap(command, [(arg,) for arg in arguments])
+
+
+def get_number_of_workers(multicores):
+    """
+    Number of worker processes from parameters['multicores']:
+    all CPU cores if 0, None or 'auto' (default 0), else the given number, at most the number of CPU cores.
+    """
+    if not multicores or multicores == 'auto':
+        return mp.cpu_count()
+    return max(1, min(int(multicores), mp.cpu_count()))
+
+
+def fork_process_shared(command, shared_data, number_of_jobs, multicores, batches_per_worker=16):
+    """
+    Multiprocessing where workers share data with the main process instead of receiving pickled copies.
+    shared_data is placed in FORK_SHARED before the pool is created, so that forked workers inherit it
+    (copy on write; numpy arrays are not copied unless written).
+    Jobs 0..number_of_jobs-1 are sent as batches of contiguous job indices, several batches per worker
+    for load balance; command(batch) reads FORK_SHARED and returns a list of results, one per job index.
+    Returns the list of results in job order. Without the fork start method (Windows), runs in this process.
+    """
+    n_workers = min(get_number_of_workers(multicores), max(number_of_jobs, 1))
+    batch_size = max(1, -(-number_of_jobs // (n_workers * batches_per_worker)))
+    batches = [range(i, min(i + batch_size, number_of_jobs)) for i in range(0, number_of_jobs, batch_size)]
+    FORK_SHARED.clear()
+    FORK_SHARED.update(shared_data)
+    try:
+        if platform == 'win32' or n_workers <= 1:
+            results = [command(b) for b in batches]
+        else:
+            with mp.get_context('fork').Pool(n_workers) as client:
+                results = client.map(command, batches, chunksize=1)
+    finally:
+        FORK_SHARED.clear()
+    return [x for batch in results for x in batch]
+
+
+# data shared with forked workers in fork_process_shared
+FORK_SHARED = {}
 
 
 def write_readme(outdir, subcommand):

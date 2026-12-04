@@ -28,7 +28,7 @@ from pathvalidate import sanitize_filename
 
 from . import db
 from .default_parameters import (PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg)
-from .utils import NpEncoder, is_extended_modification, write_readme
+from .utils import NpEncoder, is_extended_modification, write_readme, get_number_of_workers
 from .tools.file_io import read_features_from_asari_table
 from .tools.match_features import list_match_lcms_features
 from .mass_functions import all_mass_paired_mapping
@@ -241,7 +241,7 @@ class LCMSMS_Annotation:
                                ms1_tolerance=self.ms1_tolerance_in_da,
                                ms2_tolerance=self.ms2_tolerance_in_da,
                                top_k=1, min_score=prefilter,
-                               n_threads=self.parameters.get('multicores', 1))
+                               n_threads=get_number_of_workers(self.parameters.get('multicores', 1)))
         lib_pos, query_pos = L._source_to_pos(), queries._source_to_pos()
         results = []
         for q, lib_idx, entropy_score, n_matched in zip(hits.query_idx, hits.library_idx, hits.score, hits.n_matched):

@@ -6,7 +6,11 @@ import unittest
 import numpy as np
 
 from asari.chromatograms import remap_intensity_track, build_remap_index, INTENSITY_DATA_TYPE
-from asari.peaks import compute_noise_by_flanks
+from scipy.optimize import curve_fit
+from asari.peaks import (compute_noise_by_flanks, fit_gaussian__, gaussian_function__,
+                         evaluate_gaussian_peak_on_intensity_list, batch_deep_detect_elution_peaks,
+                         stats_detect_elution_peaks, iter_peak_detection_parameters, get_ROIs)
+from asari.utils import fork_process_shared, FORK_SHARED
 
 
 def _noise_by_flanks_list(peak, list_intensity, noise_data_points, min_intensity_threshold, old_noise_level):
@@ -67,6 +71,88 @@ class TestNoiseByFlanks(unittest.TestCase):
                 self.assertEqual(compute_noise_by_flanks(peak, intensity, list(noise_points), 100, 55.5), expected)
         intensity = np.ones(10, dtype=INTENSITY_DATA_TYPE)
         self.assertEqual(compute_noise_by_flanks({'apex': 3}, intensity, [], 100, 55.5), 55.5)
+
+
+def _rois_loop(selected_scans, min_length):
+    # original loop in stats_detect_elution_peaks (asari <= 2.1.7)
+    ROIs = []
+    tmp = [selected_scans[0]]
+    for ii in selected_scans[1:]:
+        if ii - tmp[-1] < 3:
+            tmp += range(tmp[-1]+1, ii+1)
+        else:
+            ROIs.append(tmp)
+            tmp = [ii]
+    ROIs.append(tmp)
+    return [r for r in ROIs if len(r) >= min_length]
+
+
+class TestROIs(unittest.TestCase):
+    def test_against_loop(self):
+        rng = np.random.default_rng(4)
+        cases = [np.array([0]), np.array([5]), np.array([0, 1, 2, 3, 4, 5]), np.array([0, 3, 6, 9]),
+                 np.array([2, 4, 6, 8, 10, 12, 20, 21])]
+        for n in (10, 100, 1000):
+            for p in (0.2, 0.5, 0.9):
+                cases.append(np.flatnonzero(rng.random(n) < p))
+        for scans in cases:
+            if not len(scans):
+                continue
+            for min_length in (1, 3, 5, 8):
+                self.assertEqual(get_ROIs(scans, min_length), _rois_loop(scans, min_length))
+        self.assertEqual(get_ROIs(np.array([], dtype=int), 1), [])
+
+
+class TestGaussianFit(unittest.TestCase):
+    def test_against_curve_fit(self):
+        rng = np.random.default_rng(5)
+        for _ in range(200):
+            n = int(rng.integers(6, 40))
+            xx = np.arange(n) + int(rng.integers(0, 500))
+            a, mu, sigma = rng.random() * 1e6 + 1e3, xx.mean() + rng.normal() * 2, 1 + rng.random() * n / 4
+            yy = gaussian_function__(xx, a, mu, sigma) * (1 + 0.1 * rng.normal(size=n)) + rng.random(n) * a * 0.05
+            p0 = (yy.max(), xx[np.argmax(yy)], np.std(xx))
+            expected = curve_fit(gaussian_function__, xx, yy, p0=list(p0))[0]
+            got = fit_gaussian__(xx, yy, p0)
+            np.testing.assert_allclose(got, expected, rtol=1e-5)
+
+    def test_failures(self):
+        with self.assertRaises(TypeError):                  # fewer points than parameters
+            fit_gaussian__(np.arange(2), np.ones(2), (1, 0, 1))
+        with self.assertRaises(ValueError):
+            fit_gaussian__(np.arange(5), np.array([1, np.nan, 3, 2, 1]), (3, 2, 1))
+        g, sigma = evaluate_gaussian_peak_on_intensity_list(np.ones(10), 1, 5, 4, 5)    # 2 points: no fit
+        self.assertEqual(g, 0)
+
+
+def _batch_square(batch):
+    return [FORK_SHARED['data'][ii] ** 2 for ii in batch]
+
+
+class TestForkShared(unittest.TestCase):
+    def test_order_and_cleanup(self):
+        data = list(range(103))
+        for cores in (1, 3):
+            self.assertEqual(fork_process_shared(_batch_square, {'data': data}, len(data), cores),
+                             [x ** 2 for x in data])
+        self.assertEqual(fork_process_shared(_batch_square, {'data': []}, 0, 3), [])
+        self.assertEqual(FORK_SHARED, {})
+
+    def test_peak_detection_parallel_equals_serial(self):
+        rng = np.random.default_rng(2)
+        xx = np.arange(300)
+        tracks = []
+        for ii in range(12):
+            y = sum(gaussian_function__(xx, rng.random() * 1e7, rng.integers(20, 280), 2 + rng.random() * 4)
+                    for _ in range(4)) + rng.random(300) * 1e3
+            tracks.append({'id_number': ii, 'mz': 100.0 + ii, 'intensity': y.astype(INTENSITY_DATA_TYPE)})
+        parameters = {'min_peak_height': 1e5, 'min_peak_ratio': 0.001, 'min_timepoints': 6, 'wlen': 25,
+                      'signal_noise_ratio': 2, 'gaussian_shape': 0.5, 'min_prominence_threshold': 3e4,
+                      'min_intensity_threshold': 1000, 'multicores': 3}
+        serial = [p for job in iter_peak_detection_parameters(tracks, 300, parameters)
+                  for p in stats_detect_elution_peaks(job)]
+        self.assertTrue(len(serial) > 10)
+        self.assertEqual(batch_deep_detect_elution_peaks(tracks, 300, parameters), serial)
 
 
 if __name__ == '__main__':

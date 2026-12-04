@@ -25,11 +25,12 @@ from .chromatograms import (INTENSITY_DATA_TYPE,
                             filter_rt_landmark_pairs,
                             rt_lowess_calibration_debug,
                             rt_lowess_calibration,
-                            build_remap_index)
+                            build_remap_index,
+                            add_remapped_sparse_tracks)
 from .peaks import (quick_detect_unique_elution_peak,
                     batch_deep_detect_elution_peaks,
                     get_gaussian_peakarea_on_intensity_list)
-from .samples import SimpleSample
+from .samples import SimpleSample, prefetch_sparse_masstracks
 
 from .utils import bulk_process
 from .tools.ms2 import rt_cluster_msms
@@ -850,7 +851,10 @@ class CompositeMap:
         self.good_reference_landmark_peaks :
             [{'ref_id_num': 99, 'apex': 211, 'height': 999999}, ...]
         self.composite_mass_tracks :
-            list of composite mass tracks in this experiment.
+            dict of composite mass tracks in this experiment, by MassGrid row;
+            'intensity' of each track is a row (view) of self.composite_intensity.
+        self.composite_intensity :
+            2D array of composite intensities, rows in MassGrid order, columns as reference scans.
         sample.rt_cal_dict and sample.reverse_rt_cal_dict for all samples.
 
 
@@ -879,21 +883,19 @@ class CompositeMap:
         collect_precursors = self.experiment.parameters.get('precursor_features', False)
         precursor_rt_window = self.experiment.parameters.get('precursor_rt_window', 5)
         self.ms2_precursors = {}
-        basetrack = np.zeros(self.rt_length, dtype=INTENSITY_DATA_TYPE)        # self.rt_length defines max rt number
-        _comp_dict, _comp_ms2 = {}, {}
-        for k in mzlist:
-            _comp_dict[k] = basetrack.copy()
-            _comp_ms2[k] = []
+        # one 2D array for all composite tracks, rows in MassGrid order; self.rt_length defines max rt number
+        self.composite_intensity = np.zeros((len(mzlist), self.rt_length), dtype=INTENSITY_DATA_TYPE)
+        _comp_ms2 = {k: [] for k in mzlist}
 
         # add to export mz and rtime of good reference landmarks
         if self.experiment.parameters['debug_rtime_align']:
             self.export_reference_sample()
         #
-        #  do not use bulk_process, too much slower than loading each pickle, which is limited by disk io anyway
+        #  do not use bulk_process, too much slower than loading each pickle, which is limited by disk io anyway;
+        #  the next sample is loaded in a background thread (prefetch_sparse_masstracks)
         #
-        for SM in self.experiment.all_samples:
+        for SM, list_mass_tracks in prefetch_sparse_masstracks(self.experiment.all_samples):
             print("   ", SM.name)
-            list_mass_tracks = SM.get_masstracks_and_anchors()
 
             if SM.is_reference:
                 print("\t\tgood_reference_landmark_peaks: ", len(self.good_reference_landmark_peaks))
@@ -914,29 +916,41 @@ class CompositeMap:
             # option to skip sample if not aligned
             if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned:
                 _col = self.MassGrid[SM.name].to_dict()     # avoid per-track pandas lookups
-                _remap = {}                                 # RT remap index per track length, once per sample
-                for k in mzlist:
+                _satellites = self.satellite_tracks.get(SM.name, {})
+                # RT remap index, once per sample; equivalent to remap_intensity_track per track
+                dst, src = build_remap_index(SM.rt_cal_dict, list_mass_tracks.rt_length, self.rt_length)
+                rows, track_ids = [], []
+                for row, k in enumerate(mzlist):
                     ref_index = _col[k]
                     if not pd.isna(ref_index): # ref_index can be NA
-                        _this_track = self.get_sample_track(SM.name, list_mass_tracks, k, ref_index)
-                        _intensity = _this_track['intensity']
-                        _n = _intensity.shape[0]
-                        if _n not in _remap:
-                            _remap[_n] = build_remap_index(SM.rt_cal_dict, _n, self.rt_length)
-                        dst, src = _remap[_n]
-                        # equivalent to += remap_intensity_track(_intensity, basetrack.copy(), SM.rt_cal_dict)
-                        _comp_dict[k][dst] += _intensity[src].astype(INTENSITY_DATA_TYPE, copy=False)
-                        for spec in _this_track['ms2_spectra']:
-                            spec['sample'] = SM.name
-                        _comp_ms2[k] += _this_track['ms2_spectra']
-                        if collect_precursors and _this_track['ms2_spectra']:
-                            self.ms2_precursors.setdefault(k, []).extend(
-                                self._get_precursors(SM, _this_track, precursor_rt_window))
+                        ref_index = int(ref_index)
+                        if _satellites.get(k):
+                            # merged with satellite tracks (get_sample_track), dense
+                            _this_track = self.get_sample_track(SM.name, list_mass_tracks, k, ref_index)
+                            self.composite_intensity[row][dst] += _this_track['intensity'][src].astype(
+                                INTENSITY_DATA_TYPE, copy=False)
+                        else:
+                            # added from sparse data below; track metadata only here
+                            _this_track = list_mass_tracks.meta[ref_index]
+                            rows.append(row)
+                            track_ids.append(ref_index)
+                        if _this_track['ms2_spectra']:
+                            for spec in _this_track['ms2_spectra']:
+                                spec['sample'] = SM.name
+                            _comp_ms2[k] += _this_track['ms2_spectra']
+                            if collect_precursors:
+                                if 'intensity' not in _this_track:
+                                    _this_track = list_mass_tracks[ref_index]
+                                self.ms2_precursors.setdefault(k, []).extend(
+                                    self._get_precursors(SM, _this_track, precursor_rt_window))
+                add_remapped_sparse_tracks(self.composite_intensity, rows, track_ids,
+                                           list_mass_tracks.offsets, list_mass_tracks.index,
+                                           list_mass_tracks.values, list_mass_tracks.rt_length, dst, src)
 
         result = {}
-        for k,v in _comp_dict.items():
+        for row, k in enumerate(mzlist):
             result[k] = { 'id_number': k, 'mz': mzDict[k],
-                         'intensity': v,                # MS1 intensity vector
+                         'intensity': self.composite_intensity[row],    # MS1 intensity vector, view of row
                          'ms2_spectra': _comp_ms2[k],   # MS2 spectra list
                           }
 
@@ -1066,8 +1080,11 @@ class CompositeMap:
                          method=method,
                          similarity_threshold=similarity_threshold,
                          score=score)
-        results = bulk_process(worker, list(self.composite_mass_tracks.items()))
-        self.composite_mass_tracks = dict(results)
+        # only MS/MS spectra are sent to workers; intensities stay in self.composite_intensity
+        results = bulk_process(worker, [(k, {'ms2_spectra': t['ms2_spectra']})
+                                        for k, t in self.composite_mass_tracks.items() if t.get('ms2_spectra')])
+        for k, t in results:
+            self.composite_mass_tracks[k]['ms2_spectra'] = t['ms2_spectra']
 
 
     def add_rt_standards(self, good_reference_landmark_peaks):
@@ -1546,11 +1563,103 @@ class CompositeMap:
         peak_area_function = peak_area_methods[self.experiment.parameters['peak_area']]
 
         FeatureTable = pd.DataFrame(self.FeatureList)
-        for SM in self.experiment.all_samples:
-            if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned:
+        samples = [SM for SM in self.experiment.all_samples
+                   if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned]
+        if self.experiment.parameters['peak_area'] == 'sum':
+            # from sparse mass tracks, next sample loaded in a background thread
+            features = self.get_feature_index_arrays()
+            for SM, tracks in prefetch_sparse_masstracks(samples):
+                FeatureTable[SM.name] = self.extract_peak_area_sum_sparse(SM, tracks, features)
+        else:
+            for SM in samples:
                 FeatureTable[SM.name] = self.extract_features_per_sample(SM, peak_area_function)
         # print("\nFeature Table: ", FeatureTable.shape)
         self.FeatureTable = FeatureTable
+
+    def get_feature_index_arrays(self):
+        """
+        Per-feature arrays of self.FeatureList for vectorized peak area extraction, same for all samples:
+        parents (parent_masstrack_id), rows (positions in MassGrid),
+        unique_bases (left and right bases, unique values as list) and base_index (n x 2, into unique_bases).
+        """
+        parents = [peak['parent_masstrack_id'] for peak in self.FeatureList]
+        rows = self.MassGrid.index.get_indexer(parents)
+        if (rows < 0).any():
+            raise KeyError("Feature parent_masstrack_id not in MassGrid.")
+        bases = np.array([(peak['left_base'], peak['right_base']) for peak in self.FeatureList]).reshape(-1, 2)
+        unique_bases, base_index = np.unique(bases.ravel(), return_inverse=True)
+        return {'parents': parents, 'rows': rows,
+                'unique_bases': unique_bases.tolist(), 'base_index': base_index.reshape(-1, 2)}
+
+    def extract_peak_area_sum_sparse(self, sample, tracks=None, features=None):
+        """
+        Peak areas as sum of intensity (get_peak_area_sum) for all features in a sample,
+        computed on sparse mass tracks without decoding to dense arrays.
+        Same as extract_features_per_sample(sample, self.get_peak_area_sum), except that the sums are
+        accumulated in float64 instead of float32, a difference within float32 rounding (relative ~1e-7).
+
+        Parameters
+        ----------
+        sample : SimpleSample instance
+            instance of SimpleSample class.
+        tracks : SparseMassTracks, optional
+            mass tracks of the sample, default sample.get_sparse_masstracks().
+        features : dict, optional
+            from get_feature_index_arrays, computed if not given.
+
+        Returns
+        -------
+        np.array of peak area values (float64), co-indexed with self.FeatureList.
+        """
+        n_features = len(self.FeatureList)
+        if not n_features:
+            return np.zeros(0)
+        if tracks is None:
+            tracks = sample.get_sparse_masstracks()
+        if features is None:
+            features = self.get_feature_index_arrays()
+        # sample track per feature, NaN if the sample has no track on the MassGrid row
+        track_numbers = self.MassGrid[sample.name].to_numpy(dtype=np.float64, na_value=np.nan)[features['rows']]
+        found = np.flatnonzero(~np.isnan(track_numbers))
+        feature_ids, track_ids = found, track_numbers[found].astype(np.int64)
+        # reverse RT mapping (reference scan -> sample scan) per unique base, int() as get_peak_area_sum
+        reverse = sample.reverse_rt_cal_dict
+        mapped = np.fromiter((int(reverse.get(b, b)) for b in features['unique_bases']),
+                             dtype=np.int64, count=len(features['unique_bases']))
+        starts = mapped[features['base_index'][found, 0]]
+        stops = mapped[features['base_index'][found, 1]] + 1
+        # satellite tracks of a row add their own sums (sum of merged track = sum of sums)
+        _satellites = self.satellite_tracks.get(sample.name, {})
+        if _satellites:
+            parents = features['parents']
+            extra = [(jj, int(t)) for jj, ii in enumerate(found) for t in (_satellites.get(parents[ii]) or [])]
+            if extra:
+                jj, t = np.array(extra, dtype=np.int64).T
+                feature_ids = np.concatenate((feature_ids, found[jj]))
+                track_ids = np.concatenate((track_ids, t))
+                starts, stops = np.concatenate((starts, starts[jj])), np.concatenate((stops, stops[jj]))
+        n = tracks.rt_length
+        # Python slice [start:stop] on a track of length n
+        starts = np.clip(np.where(starts < 0, starts + n, starts), 0, n)
+        stops = np.clip(np.where(stops < 0, stops + n, stops), 0, n)
+        stops = np.maximum(stops, starts)
+        # positions of data points in the slices: one sorted key space, track * (n+1) + scan
+        keys = np.repeat(np.arange(len(tracks), dtype=np.int64) * (n + 1), np.diff(tracks.offsets)) + tracks.index
+        q0, q1 = track_ids * (n + 1) + starts, track_ids * (n + 1) + stops
+        order = np.argsort(q0, kind='stable')       # sorted queries search faster
+        p0, p1 = np.empty_like(q0), np.empty_like(q1)
+        p0[order] = np.searchsorted(keys, q0[order], side='left')
+        p1[order] = np.searchsorted(keys, q1[order], side='left')
+        lens = p1 - p0
+        has = np.flatnonzero(lens > 0)
+        areas = np.zeros(n_features)
+        if has.size:
+            lens = lens[has]
+            seg_starts = np.cumsum(lens) - lens
+            pos = np.arange(int(lens.sum())) + np.repeat(p0[has] - seg_starts, lens)
+            sums = np.add.reduceat(tracks.values[pos].astype(np.float64), seg_starts)
+            areas += np.bincount(feature_ids[has], weights=sums, minlength=n_features)
+        return areas
 
 
     def extract_features_per_sample(self, sample, peak_area_function):

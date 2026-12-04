@@ -319,7 +319,7 @@ An example feature table (from an earlier version, filtered as the then preferre
     `asari process -i MT202304_2phase_HILICpos -o highonly --min_peak_height 1000000`
 
 The `pickle` folder keeps intermediate files during processing.
-They are removed after the processing by default, to save disk space; set `keep_intermediates: True` in a parameter file (`-p`) to keep them.
+They are removed after the processing, to save disk space.
 
 Other subcommands write to `<project>_deconvolution_<time stamp>/`, `<project>_annotation_<time stamp>/`, `join_<project>_<time stamp>/` or `<project>_annotation_combine_<time stamp>/`, each with a `project.json` recording parameters and a `README.txt` describing the result files of that subcommand, by workflow or algorithm, with the citation.
 
@@ -712,7 +712,7 @@ because asari does not allow ambiguous mass tracks within a data file.
 
 ### Multi-core processing
 Python classes are not easy for parallel computing. Therefore, we use JSON and individual functions to facilitate multiprocessing.
-Two steps are parallel computed (`-c/--multicores`, default 4): extraction of mass tracks and peak detection.
+Two steps are parallel computed (`-c/--multicores`, default 0 for all CPU cores): extraction of mass tracks and peak detection.
 The m/z alignment (in MassGrid) and RT alignment use a single CPU core.
 
 ## Performance

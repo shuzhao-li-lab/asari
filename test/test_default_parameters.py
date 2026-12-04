@@ -10,9 +10,6 @@ class TestDefaultParameters(unittest.TestCase):
     def test_outdir(self):
         self.assertEqual(PARAMETERS['outdir'], '')
 
-    def test_keep_intermediates(self):
-        self.assertFalse(PARAMETERS['keep_intermediates'])
-
     def test_database_mode(self):
         self.assertEqual(PARAMETERS['database_mode'], 'ondisk')
 
@@ -22,7 +19,7 @@ class TestDefaultParameters(unittest.TestCase):
         self.assertEqual(PARAMETERS['deconvolution_algorithm'], 'hcl')
 
     def test_multicores(self):
-        self.assertEqual(PARAMETERS['multicores'], 4)
+        self.assertEqual(PARAMETERS['multicores'], 0)
 
     def test_mode(self):
         self.assertEqual(PARAMETERS['mode'], 'pos')

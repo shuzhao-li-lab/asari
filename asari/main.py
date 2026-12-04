@@ -1,7 +1,6 @@
 """Command line interface and subcommands of asari."""
 
 import argparse
-import multiprocessing as mp
 import os
 import sys
 import json
@@ -17,7 +16,7 @@ from .peek import estimate_min_peak_height, peek_single_sample
 from .deconvolute import deconvolute_project
 from .annotate import annotate_project
 from .join import join_project, JOIN_ALGORITHMS
-from .utils import build_boolean_dict
+from .utils import build_boolean_dict, get_number_of_workers
 from khipu.parameters import normalize_workflow as normalize_khipu_workflow
 
 
@@ -77,6 +76,7 @@ def process(parameters):
     if not list_input_files:
         print("No valid mzML files are found :(")
     else:
+        print(f"Using {parameters['multicores']} CPU cores (-c to change).")
         process_project(list_input_files, parameters)
 
 def deconvolute(parameters, args):
@@ -254,16 +254,11 @@ def update_params_from_CLI(parameters, args, debug_print=False):
     else:
         debug_print(to_print=f"Using default project_name: {parameters['project_name']}")
 
-    # set the number of cores to use
+    # set the number of cores to use: all CPU cores if 0 (default), at most the number of CPU cores
     if args.multicores is not None:
-        if args.multicores == 0:
-            parameters['multicores'] = mp.cpu_count()
-            debug_print(to_print=f"Using all available cores to {parameters['multicores']}")
-        else:
-            parameters['multicores'] = min(mp.cpu_count(), args.multicores)
-            debug_print(to_print=f"Setting multicores to {parameters['multicores']}")
-    else:
-        debug_print(to_print=f"Using default multicores: {parameters['multicores']}")
+        parameters['multicores'] = args.multicores
+    parameters['multicores'] = get_number_of_workers(parameters['multicores'])
+    debug_print(to_print=f"Setting multicores to {parameters['multicores']}")
 
     # set the reference file
     if args.reference:
@@ -506,7 +501,7 @@ def build_parser():
     parser.add_argument('-p', '--parameters', type=str,
             help='Custom paramter file in YAML. Use parameters.yaml as template.')
     parser.add_argument('-c', '--multicores', type=int,
-            help='nunmber of CPU cores intented to use')
+            help='number of CPU cores to use (default 0: all CPU cores)')
     parser.add_argument('--search_algorithm', type=str,
                 choices=['reverse', 'forward', 'mz', 'rtmz', 'csm'],
                 help=f"search algorithm for annotate (default: {PARAMETERS['search_algorithm']} for GC, mz for LC; "
@@ -551,8 +546,6 @@ def build_parser():
             help='signal below this value is removed before peak picking')
     parser.add_argument('--peak_area', type=str,
             help='peak area calculation, sum, auc or gauss for area under the curve')
-    #parser.add_argument('--keep_intermediates', type=bool,
-    #        help='keep all intermediate files, ondisk mode only.')
     # diagnosis
     parser.add_argument('--diagnosis',
                 help='keep diagnosis and viz data after processing data')

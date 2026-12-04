@@ -2,6 +2,7 @@
 
 import pickle
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 import json_tricks as json
 
 from .mass_functions import flatten_tuplelist
@@ -56,6 +57,56 @@ def decode_mass_tracks(encoded):
         track['intensity'] = dense[ii]
         list_mass_tracks.append(track)
     return list_mass_tracks
+
+class SparseMassTracks:
+    """
+    Sequence of sparse mass tracks (from encode_mass_tracks), without decoding all tracks to dense arrays.
+    Indexing a track (tracks[ii]) returns the track dict with a dense intensity array, decoded on access,
+    so that code using a few tracks (e.g. RT calibration on landmark tracks) needs no full decode.
+    The sparse arrays (offsets, index, values) are used directly by vectorized code
+    (CompositeMap.build_composite_tracks, CompositeMap.extract_features_per_sample).
+    """
+    def __init__(self, encoded):
+        if not isinstance(encoded, dict) or encoded.get('format') != SPARSE_FORMAT:
+            encoded = encode_mass_tracks(encoded)       # dense tracks, e.g. from earlier versions
+        self.rt_length = encoded['rt_length']
+        self.dtype = np.dtype(encoded['dtype'])
+        self.meta = encoded['meta']
+        self.offsets, self.index, self.values = encoded['offsets'], encoded['index'], encoded['values']
+
+    def __len__(self):
+        return len(self.meta)
+
+    def __getitem__(self, ii):
+        ii = range(len(self.meta))[ii]                 # IndexError and negative indices as list
+        a, b = self.offsets[ii], self.offsets[ii + 1]
+        track = dict(self.meta[ii])
+        track['intensity'] = np.zeros(self.rt_length, dtype=self.dtype)
+        track['intensity'][self.index[a:b]] = self.values[a:b]
+        return track
+
+    def __iter__(self):
+        for ii in range(len(self.meta)):
+            yield self[ii]
+
+
+def prefetch_sparse_masstracks(samples):
+    """
+    Iterate (sample, SparseMassTracks) over samples in order, loading the next sample's mass tracks
+    in a background thread while the current one is processed (file reading overlaps computing).
+    At most two samples' sparse data are in memory.
+    """
+    samples = list(samples)
+    if not samples:
+        return
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(samples[0].get_sparse_masstracks)
+        for ii, sample in enumerate(samples):
+            tracks = future.result()
+            if ii + 1 < len(samples):
+                future = executor.submit(samples[ii + 1].get_sparse_masstracks)
+            yield sample, tracks
+
 
 class SimpleSample:
     """
@@ -160,6 +211,20 @@ class SimpleSample:
             return self._get_sample_data()['list_mass_tracks']
 
 
+    def get_sparse_masstracks(self):
+        """
+        Mass tracks of this sample as SparseMassTracks, without decoding to dense arrays
+        (dense tracks on the instance, e.g. reference sample, are encoded).
+        Used for composite mass tracks and peak area extraction; same data as get_masstracks_and_anchors.
+        """
+        if self.list_mass_tracks:
+            return SparseMassTracks(self.list_mass_tracks)
+        elif self._stored_mass_tracks is not None:
+            return SparseMassTracks(self._stored_mass_tracks)
+        else:
+            return SparseMassTracks(
+                SimpleSample.load_intermediate(self.data_location, decode=False)['list_mass_tracks'])
+
     def get_rt_calibration_records(self):
         """
         Returns a dictionary of sample_id, name,
@@ -191,10 +256,10 @@ class SimpleSample:
         return SimpleSample.load_intermediate(self.data_location)
 
     @staticmethod
-    def load_intermediate(data_location):
+    def load_intermediate(data_location, decode=True):
         """
-        Retrieve sample data from local pickle file; sparse mass tracks are decoded to dense arrays.
-        zip and json formats are experimental, not used now.
+        Retrieve sample data from local pickle file; sparse mass tracks are decoded to dense arrays
+        unless decode is False. zip and json formats are experimental, not used now.
         """
         # print("Loading intermediate: ", data_location)
         sample_data = None
@@ -216,5 +281,6 @@ class SimpleSample:
                 raise ValueError("Unknown file format: ", data_location)
         if sample_data is None:
             raise ValueError("Failed to load sample data from: ", data_location)
-        sample_data['list_mass_tracks'] = decode_mass_tracks(sample_data['list_mass_tracks'])
+        if decode:
+            sample_data['list_mass_tracks'] = decode_mass_tracks(sample_data['list_mass_tracks'])
         return sample_data

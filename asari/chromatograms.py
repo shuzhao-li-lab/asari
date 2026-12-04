@@ -567,6 +567,80 @@ def build_remap_index(rt_cal_dict, n_src, n_dst):
     return dst, m[dst]
 
 
+def add_remapped_sparse_tracks(composite, rows, track_ids, offsets, index, values, n_src, dst, src,
+                               chunk_size=200000):
+    """
+    Add RT remapped sparse mass tracks of a sample to rows of a composite intensity matrix:
+    composite[rows[i]] += remapped intensity of track track_ids[i], for all i.
+    Exactly the same values as adding the dense remapped tracks
+    (new[dst] = intensity[src], as build_remap_index), but only nonzero data points are processed,
+    in chunks of tracks (small temporary arrays), without decoding the sample to dense arrays.
+    Each composite cell receives at most one value per call (rows unique, dst unique), so float32 sums
+    are identical to dense addition.
+
+    Parameters
+    ----------
+    composite : np.array, 2D, C-contiguous
+        composite intensity matrix (rows = MassGrid rows, columns = reference scans), updated in place.
+    rows : list[int]
+        composite rows, unique.
+    track_ids : list[int]
+        sample track indices, co-indexed with rows.
+    offsets, index, values : np.array
+        sparse mass tracks of the sample, as encode_mass_tracks.
+    n_src : int
+        RT length of sample tracks.
+    dst, src : np.array
+        RT remap index from build_remap_index(rt_cal_dict, n_src, composite.shape[1]).
+    chunk_size : int
+        approximate number of data points per vectorized step.
+    """
+    if not len(rows):
+        return
+    if not composite.flags.c_contiguous:
+        raise ValueError("composite must be C-contiguous.")
+    flat = composite.reshape(-1)                    # view
+    width = composite.shape[1]
+    # destination scans per sample scan: table k holds the k-th destination (-1 if none);
+    # usually one table, a sample scan maps to more than one reference scan where RT is stretched
+    order = np.argsort(src, kind='stable')
+    src_sorted, dst_by_src = src[order], dst[order]
+    first = np.searchsorted(src_sorted, np.arange(n_src), side='left')
+    count = np.searchsorted(src_sorted, np.arange(n_src), side='right') - first
+    tables = []
+    for k in range(int(count.max()) if count.size else 0):
+        table = np.full(n_src, -1, dtype=np.int64)
+        has = count > k
+        table[has] = dst_by_src[first[has] + k]
+        tables.append(table)
+
+    rows, track_ids = np.asarray(rows, dtype=np.int64), np.asarray(track_ids, dtype=np.int64)
+    order = np.argsort(track_ids, kind='stable')    # sequential reading of sparse data
+    rows, track_ids = rows[order], track_ids[order]
+    starts = offsets[track_ids]
+    lens = offsets[track_ids + 1] - starts
+    cum = np.cumsum(lens)
+    p0 = 0
+    while p0 < rows.size:
+        # tracks p0..p1-1, about chunk_size data points (at least one track)
+        p1 = max(p0 + 1, int(np.searchsorted(cum, (cum[p0 - 1] if p0 else 0) + chunk_size, side='right')))
+        n_points = lens[p0:p1]
+        total = int(n_points.sum())
+        if total:
+            pos = np.arange(total) + np.repeat(starts[p0:p1] - (np.cumsum(n_points) - n_points), n_points)
+            base = np.repeat(rows[p0:p1] * width, n_points)
+            scan = index[pos]
+            v = values[pos].astype(composite.dtype, copy=False)
+            for table in tables:
+                col = table[scan]
+                ok = col >= 0
+                if ok.all():
+                    flat[base + col] += v
+                else:
+                    flat[base[ok] + col[ok]] += v[ok]
+        p0 = p1
+
+
 # -----------------------------------------------------------------------------
 # smoothing functions
 # -----------------------------------------------------------------------------

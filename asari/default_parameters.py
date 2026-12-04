@@ -20,11 +20,10 @@ PARAMETERS = {
     'diagnosis': False,                 # to keep cache files for viz
 
     'outdir': '',                       # output location; subdir will be created at run
-    'keep_intermediates': False,        # if true, keep on-disk intermediates
     'reuse_intermediates': None,        # if provided as a path, reuse intermediates  with same basename as input mzML files to skip extraction.
     'database_mode': 'ondisk',          # `auto` determined on sample number
                                         # 'ondisk', 'memory' (run in memory, only small studies),
-    'multicores': 4,                    # number of cores allowed in parallel processing
+    'multicores': 0,                    # number of CPU cores in parallel processing; 0 for all cores
 
     # mass parameters
     'mode': 'pos',                      # ionization mode
@@ -218,7 +217,6 @@ All workflows (LC, GC, LCMSMS, DIMS):
                                 e.g. to flag blank controls
     project.json                parameters, samples and processing record
     pickle/                     intermediate mass tracks, removed after processing
-                                unless keep_intermediates is True
 
 By workflow:
     LC (default)    as above.

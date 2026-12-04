@@ -1,3 +1,25 @@
+v2.1.7 -> v2.1.8
+    Performance, same features (GC, LC, LCMSMS test sets: all feature columns identical):
+    Composite mass tracks in one 2D array (CompositeMap.composite_intensity; composite_mass_tracks 'intensity'
+        are row views), built from sparse sample data without decoding to dense arrays
+        (chromatograms.add_remapped_sparse_tracks, samples.SparseMassTracks); bit-identical composite tracks.
+        MS/MS clustering sends only spectra to workers.
+    Peak areas ('sum', default) from sparse sample data, vectorized (CompositeMap.extract_peak_area_sum_sparse),
+        summed in float64 (was float32): sample values change within float32 rounding (max relative 3e-5),
+        identical to v2.1.7 with float64 sums.
+    Next sample's data loaded in a background thread (samples.prefetch_sparse_masstracks), for slow storage.
+    Gaussian peak shape fit by leastsq with analytic Jacobian (peaks.fit_gaussian__), was curve_fit with
+        finite differences: fits 36% faster, results within fitting tolerance.
+    Peak detection workers share composite tracks and parameters by fork (utils.fork_process_shared),
+        jobs are batches of track indices (was one pickled track and parameters per job).
+    ROIs on mass tracks by NumPy (peaks.get_ROIs, from gaps in selected scans) instead of a Python loop;
+        same ROIs, serial peak detection 5% faster; scan numbers in peaks are all int (were partly np.int64).
+    11 GC samples (SRM1958): 4 cores 18.3 -> 15.9 s, 10 cores 14.6 -> 13.2 s; main process peak memory -12%.
+    Removed parameter keep_intermediates, which was not used (intermediate pickle files are always removed).
+    All CPU cores by default: parameter multicores default 0 (was 4) for all cores, -c or parameter file to set,
+        capped at the number of CPU cores (utils.get_number_of_workers); process prints the number of cores used.
+        11 GC samples on 10 cores, default: 12.5 s (15.9 s with 4 cores).
+
 v2.1.6 -> v2.1.7
     Performance, same results (byte-identical Feature_table.tsv): RT remapping of mass tracks in composite track
         building by a per-sample index map (chromatograms.build_remap_index) instead of a Python loop per track;

@@ -5,7 +5,7 @@ project_name: asari_project
 mz_tolerance_ppm: 5
 mode: pos
 # Below rarely modified
-multicores: 4
+multicores: 0       # number of CPU cores; 0 for all cores
 outdir: ''
 reference: null
 autoheight: false

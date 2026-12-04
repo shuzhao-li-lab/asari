@@ -4,10 +4,10 @@ Functions for elution peak detection and evaluation.
 import numpy as np
 
 from scipy.signal import detrend, find_peaks
-from scipy.optimize import curve_fit
+from scipy.optimize import curve_fit, leastsq
 
 from .chromatograms import (smooth_moving_average, smooth_lowess)
-from .utils import bulk_process
+from .utils import fork_process_shared, FORK_SHARED
 
 # -----------------------------------------------------------------------------
 # multicore processing for peak detection
@@ -39,8 +39,16 @@ def batch_deep_detect_elution_peaks(list_mass_tracks, number_of_scans, parameter
     stats_detect_elution_peaks
     """
     iters = iter_peak_detection_parameters(list_mass_tracks, number_of_scans, parameters)
-    results = bulk_process(stats_detect_elution_peaks, iters, jobs_per_worker=parameters['multicores']) #, dask_ip=parameters['dask_ip'])
+    # workers inherit the mass tracks and parameters by fork, jobs are batches of track indices
+    results = fork_process_shared(_detect_elution_peaks_batch, {'peak_detection_jobs': iters},
+                                  len(iters), parameters['multicores'])
     return [item for sublist in results for item in sublist]
+
+
+def _detect_elution_peaks_batch(batch):
+    """Worker of batch_deep_detect_elution_peaks: stats_detect_elution_peaks on jobs (by index) in FORK_SHARED."""
+    jobs = FORK_SHARED['peak_detection_jobs']
+    return [stats_detect_elution_peaks(jobs[ii]) for ii in batch]
 
 
 def iter_peak_detection_parameters(list_mass_tracks, number_of_scans, parameters):
@@ -151,17 +159,7 @@ def stats_detect_elution_peaks(job):
     # # get ROIs by separation/filtering with noise_level, allowing 2 gap
     __selected_scans__ = list_scans[list_intensity > noise_level]
     if __selected_scans__.any():
-        ROIs = []
-        tmp = [__selected_scans__[0]]
-        for ii in __selected_scans__[1:]:
-            if ii - tmp[-1] < 3:
-                tmp += range(tmp[-1]+1, ii+1)
-            else:
-                ROIs.append(tmp)
-                tmp = [ii]
-
-        ROIs.append(tmp)
-        ROIs = [r for r in ROIs if len(r) >= min_fwhm + 2]
+        ROIs = get_ROIs(__selected_scans__, min_fwhm + 2)
         if ROIs:
             for R in ROIs:
                 if len(R) < 3 * min_fwhm:       # extend if too short - help narrow peaks
@@ -574,8 +572,7 @@ def evaluate_gaussian_peak_on_intensity_list(intensity_list, height, apex, left,
     yy = intensity_list[xx]
     a, mu, sigma =  height, apex, np.std(xx)    # set initial parameters
     try:
-        popt, pcov = curve_fit(gaussian_function__, xx, yy, p0=[a, mu, sigma])
-        a, mu, sigma = popt
+        a, mu, sigma = fit_gaussian__(xx, yy, (a, mu, sigma))
         goodness_fitting = goodness_fitting__( yy, gaussian_function__(xx, a, mu, sigma))
     # failure to fit
     except (RuntimeError, ValueError, TypeError):
@@ -583,6 +580,55 @@ def evaluate_gaussian_peak_on_intensity_list(intensity_list, height, apex, left,
         goodness_fitting = 0
 
     return goodness_fitting, sigma
+
+
+def fit_gaussian__(xx, yy, p0):
+    """
+    Least-squares fit of gaussian_function__ to (xx, yy), Levenberg-Marquardt with analytic Jacobian.
+    Same model and algorithm as scipy curve_fit (method 'lm', which calls leastsq),
+    without the covariance matrix, which is not used here.
+    The analytic Jacobian replaces finite differences (3 extra model evaluations per iteration),
+    about 3x fewer model evaluations; fitted values agree within the fitting tolerance.
+
+    Parameters
+    ----------
+    xx : np.array
+        x values (scan numbers).
+    yy : np.array
+        intensity values.
+    p0 : tuple
+        initial (a, mu, sigma).
+
+    Returns
+    -------
+    a, mu, sigma as fitted. Raises RuntimeError if the fit fails, ValueError on non-finite input,
+    TypeError if there are fewer data points than parameters, as curve_fit.
+    """
+    xx = np.asarray_chkfinite(xx, dtype=np.float64)
+    yy = np.asarray_chkfinite(yy, dtype=np.float64)
+    if xx.size < 3:
+        raise TypeError("Fewer data points than parameters in Gaussian fit.")
+    m = xx.size
+
+    def residuals(p):
+        a, mu, s = p
+        d = xx - mu
+        return a * np.exp(-d * d / (2 * s * s)) - yy
+
+    def jacobian(p):
+        # rows are derivatives by a, mu, sigma (col_deriv=1)
+        a, mu, s = p
+        d = xx - mu
+        J = np.empty((3, m))
+        J[0] = np.exp(-d * d / (2 * s * s))
+        J[1] = a * J[0] * d / (s * s)
+        J[2] = J[1] * d / s
+        return J
+
+    popt, ier = leastsq(residuals, np.asarray(p0, dtype=np.float64), Dfun=jacobian, col_deriv=1)
+    if ier not in (1, 2, 3, 4):
+        raise RuntimeError("Optimal parameters not found in Gaussian fit.")
+    return popt
 
 
 def get_gaussian_peakarea_on_intensity_list(intensity_list, left, right):
@@ -835,6 +881,34 @@ def cleanup_peak_cluster(cluster_peaks):
         return [peak1, peak2]
     else:
         return [_merge_peak_cluster(cluster_peaks)]
+
+def get_ROIs(selected_scans, min_length, max_gap=2):
+    """
+    Regions of interest (ROIs) on a mass track: runs of selected scans, allowing gaps of up to max_gap scans,
+    each ROI as the full list of scan numbers from its first to its last selected scan (gaps filled).
+    ROIs shorter than min_length scans are dropped.
+
+    Parameters
+    ----------
+    selected_scans : np.array
+        sorted scan numbers, e.g. scans above noise level.
+    min_length : int
+        minimal number of scans in an ROI.
+    max_gap : int
+        number of missing scans allowed within an ROI, default 2.
+
+    Returns
+    -------
+    list of ROIs, each a list of int scan numbers.
+    """
+    if not len(selected_scans):
+        return []
+    selected_scans = np.asarray(selected_scans)
+    breaks = np.flatnonzero(np.diff(selected_scans) > max_gap)
+    starts = selected_scans[np.concatenate(([0], breaks + 1))]
+    ends = selected_scans[np.concatenate((breaks, [len(selected_scans) - 1]))]
+    return [list(range(a, b + 1)) for a, b in zip(starts.tolist(), ends.tolist()) if b - a + 1 >= min_length]
+
 
 def extend_ROI(ROI, number_of_scans):
     """
