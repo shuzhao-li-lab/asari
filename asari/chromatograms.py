@@ -538,6 +538,35 @@ def remap_intensity_track(intensity_track, new, rt_cal_dict):
     return new
 
 
+def build_remap_index(rt_cal_dict, n_src, n_dst):
+    """
+    Index arrays (dst, src) so that `new[dst] = intensity_track[src]` reproduces
+    remap_intensity_track(intensity_track, new, rt_cal_dict) exactly, for any intensity_track
+    of length n_src and `new` of zeros of length n_dst.
+    The mapping depends only on rt_cal_dict and the array lengths, not on intensity values.
+    It is computed once per sample by running remap_intensity_track on an index probe
+    (same rounding, negative indices, skipped out-of-range keys and last write wins),
+    then applied to all mass tracks of the sample by NumPy indexing.
+
+    Parameters
+    ----------
+    rt_cal_dict : dict
+        sample specific mapping dictionary of RT, as in remap_intensity_track.
+    n_src : int
+        length of sample intensity tracks.
+    n_dst : int
+        length of composite tracks (RT length).
+
+    Returns
+    -------
+    dst, src : np.array of int, destination and source indices; dst is unique.
+    """
+    m = remap_intensity_track(np.arange(n_src, dtype=np.int64),
+                              np.full(n_dst, -1, dtype=np.int64), rt_cal_dict)
+    dst = np.flatnonzero(m >= 0)
+    return dst, m[dst]
+
+
 # -----------------------------------------------------------------------------
 # smoothing functions
 # -----------------------------------------------------------------------------

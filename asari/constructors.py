@@ -25,7 +25,7 @@ from .chromatograms import (INTENSITY_DATA_TYPE,
                             filter_rt_landmark_pairs,
                             rt_lowess_calibration_debug,
                             rt_lowess_calibration,
-                            remap_intensity_track)
+                            build_remap_index)
 from .peaks import (quick_detect_unique_elution_peak,
                     batch_deep_detect_elution_peaks,
                     get_gaussian_peakarea_on_intensity_list)
@@ -913,14 +913,19 @@ class CompositeMap:
 
             # option to skip sample if not aligned
             if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned:
+                _col = self.MassGrid[SM.name].to_dict()     # avoid per-track pandas lookups
+                _remap = {}                                 # RT remap index per track length, once per sample
                 for k in mzlist:
-                    ref_index = self.MassGrid[SM.name][k]
+                    ref_index = _col[k]
                     if not pd.isna(ref_index): # ref_index can be NA
                         _this_track = self.get_sample_track(SM.name, list_mass_tracks, k, ref_index)
-                        _comp_dict[k] += remap_intensity_track(
-                            _this_track['intensity'],
-                            basetrack.copy(), SM.rt_cal_dict
-                            )
+                        _intensity = _this_track['intensity']
+                        _n = _intensity.shape[0]
+                        if _n not in _remap:
+                            _remap[_n] = build_remap_index(SM.rt_cal_dict, _n, self.rt_length)
+                        dst, src = _remap[_n]
+                        # equivalent to += remap_intensity_track(_intensity, basetrack.copy(), SM.rt_cal_dict)
+                        _comp_dict[k][dst] += _intensity[src].astype(INTENSITY_DATA_TYPE, copy=False)
                         for spec in _this_track['ms2_spectra']:
                             spec['sample'] = SM.name
                         _comp_ms2[k] += _this_track['ms2_spectra']
@@ -1567,8 +1572,9 @@ class CompositeMap:
         """
         fList = []
         list_mass_tracks = sample.get_masstracks_and_anchors()
+        _col = self.MassGrid[sample.name].to_dict()         # avoid per-feature pandas lookups
         for peak in self.FeatureList:
-            track_number = self.MassGrid[sample.name][peak['parent_masstrack_id']]
+            track_number = _col[peak['parent_masstrack_id']]
             if not pd.isna(track_number):
                 mass_track = self.get_sample_track(sample.name, list_mass_tracks,
                                                    peak['parent_masstrack_id'], track_number)

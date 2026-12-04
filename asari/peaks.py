@@ -176,7 +176,10 @@ def stats_detect_elution_peaks(job):
 
             # evaluate and format peaks
             list_cSelectivity, set_peak_datapoints = __peaks_cSelectivity_stats_(list_intensity, list_json_peaks)
-            noise_data_points = [x for x in list_scans if x not in set_peak_datapoints]
+            _mask = np.ones(number_of_scans, dtype=bool)
+            _pp = np.fromiter(set_peak_datapoints, dtype=np.int64, count=len(set_peak_datapoints))
+            _mask[_pp[(_pp >= 0) & (_pp < number_of_scans)]] = False
+            noise_data_points = list_scans[_mask]           # sorted array of non-peak scans
             for ii in range(len(list_json_peaks)):
                 list_json_peaks[ii]['cSelectivity'] = list_cSelectivity[ii]
 
@@ -209,8 +212,8 @@ def compute_noise_by_flanks(peak,
         {'id_number': k, 'mz': mz, 'apex': x, 'left_base': xx, 'right_base': yy}
     list_intensity : list
         list of intensity of an ROI.
-    noise_data_points : list[int]
-        the indices of data points that do not belong to any peak.
+    noise_data_points : np.array or list[int]
+        the indices of data points that do not belong to any peak, preferably sorted.
         Precomputed in stats_detect_elution_peaks.
     min_intensity_threshold : float
          minimal intensity threshold used for mass track extraction.
@@ -229,11 +232,16 @@ def compute_noise_by_flanks(peak,
     Future version should infer these parameters based on global data distribution.
     """
     padding, N = 30, 100          # number of half data points to use
-    noise_data_points = sorted(noise_data_points + [peak['apex']])
-    center = noise_data_points.index(peak['apex'])
-    use_index = noise_data_points[center-padding-N: center-padding] + \
-                noise_data_points[center+padding: center+N+padding]
-    if use_index:
+    # insert apex into sorted non-peak scans; searchsorted 'left' == sorted(list + [apex]).index(apex)
+    noise_data_points = np.asarray(noise_data_points, dtype=np.int64)
+    if noise_data_points.size > 1 and (np.diff(noise_data_points) < 0).any():
+        noise_data_points = np.sort(noise_data_points, kind='stable')
+    apex = peak['apex']
+    center = int(np.searchsorted(noise_data_points, apex, side='left'))
+    full = np.insert(noise_data_points, center, apex)
+    use_index = np.concatenate((full[center-padding-N: center-padding],
+                                full[center+padding: center+N+padding]))
+    if use_index.size:
         return max(min_intensity_threshold, (list_intensity[use_index]+1).mean())
     else:
         return old_noise_level
