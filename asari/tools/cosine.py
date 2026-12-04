@@ -25,11 +25,14 @@ def cosine_similarity(spec1, spec2, mz_tolerance=0.05):
     """
     s1 = np.array(spec1, dtype=float)
     s2 = np.array(spec2, dtype=float)
+    if s1.size == 0 or s2.size == 0:
+        return 0.0, 0
 
     norm1 = np.linalg.norm(s1[:, 1])
     norm2 = np.linalg.norm(s2[:, 1])
     if norm1 == 0 or norm2 == 0:
-        return 0.0
+        # no intensity in a spectrum (e.g. a library entry with zero intensities): no match
+        return 0.0, 0
     s1[:, 1] /= norm1
     s2[:, 1] /= norm2
 
