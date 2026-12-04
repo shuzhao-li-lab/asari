@@ -118,12 +118,14 @@ def parse_msp_to_listdict(file, field_separator=':', return_peaks=True, standard
     entry['peaks'] contains list of (mz, intensity) tuples if return_peaks.
 
     Tolerant to common variants:
+
     - LF or CRLF line endings, blank lines with whitespace, '#' comment lines;
     - records not separated by blank lines (a new 'Name' starts a new record);
     - 'Key: value', 'Key:value', values containing ':' (split at first separator only);
     - repeated keys: first value is kept (e.g. multiple Synon lines);
     - peak lines (starting with a number or '(') in formats handled by _parse_peak_line,
       including lines with annotations that contain ':'.
+
     With standardize=True (default), canonical keys are added by standardize_entry,
     e.g. 'RI' (float) from 'Retention_index', 'ExactMass' from 'MW', 'Num Peaks' from 'Num.peaks'.
     """
@@ -199,13 +201,15 @@ def _parse_mgf_charge(value):
 
 def parse_mgf(file_path, standardize=True, warn=True):
     """
-    Parse an MGF file. Returns a list of spectrum dicts:
+    Parse an MGF file. Returns a list of spectrum dicts::
+
         'params'      : header fields, keys upper-cased; PEPMASS as (mz, intensity),
                         CHARGE as signed int (e.g. '2-' -> -2)
         'mzs', 'intensities' : peak lists (as before)
         'peaks'       : list of (mz, intensity) tuples, consistent with parse_msp_to_listdict
         'precursor_mz', 'precursor_intensity', 'charge'
         'rtime'       : retention time in seconds, from RTINSECONDS or RTINMINUTES (else None)
+
     With standardize=True, canonical keys (Name, InChIKey, SMILES, RI, ...; see _MSP_variants)
     are also added at top level from the params.
 

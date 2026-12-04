@@ -92,9 +92,11 @@ def reformat_gcms_lib(list_cpd_standards,
                       ):
     """list_cpd_standards is list of dicts, e.g. result from parse_msp_to_listdict.
     MSP files are often not well standardized. Attention is required in porting, but this is not a frequenct task.
+
     ri_keys : fields to read retention index from, first non-empty one wins.
         'RI' is standardized by msp_parser from variants (Retention_index, Kovats, ...);
         'RETENTIONTIME' is how some GC libraries (e.g. gcms_corelib) store RI.
+
     Entries without RI are skipped.
     """
     list_lib_entries = []
@@ -806,8 +808,10 @@ def convert_unit_mz(list_spectra):
     Applies to both query spectra and library spectra.
     Input: list of spectra, each a dict with 'peaks', a GC_lib_entry, or a list of [mz, intensity].
     Returns a new list of dicts (input is not modified): the original fields plus
-        'unit_mz': sorted unique int32 array of nominal masses,
-        'unit_intensity': float64 array, summed per nominal mass and L2-normalized,
+
+    - 'unit_mz': sorted unique int32 array of nominal masses,
+    - 'unit_intensity': float64 array, summed per nominal mass and L2-normalized,
+
     so that cosine similarity reduces to a dot product over shared integers.
     """
     result = []
@@ -890,12 +894,14 @@ def batch_forward_unit_search_score(
     Match EI spectra between query list and a library of known compounds.
 
     Limit spectral comparison to the window within ri_tolerance.
+
     - ri_tolerance=None disables the RI filter.
     - include_missing_ri: library entries (or queries) without RI cannot be ruled
       out by RI; keep them as candidates if True (MoNA: most entries lack RI).
 
     Both inputs are converted to unit m/z if not already done by convert_unit_mz.
-    All scores are computed as sparse matrix products, in chunks of queries:
+    All scores are computed as sparse matrix products, in chunks of queries::
+
         cosine  = Q @ L.T            (rows L2-normalized)
         matched = (Q>0) @ (L>0).T
 

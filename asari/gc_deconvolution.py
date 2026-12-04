@@ -11,10 +11,12 @@ source code in mzMine version 2 and 3, as in https://github.com/du-lab/mzmine3/.
 https://bitbucket.org/iAnalytica/mshub_process/src/master/,
 in function `peakdetect.deconvolve_peaks`.
 
-Entry points, all returning (list_pseudospectra, core_features):
+Entry points, all returning (list_pseudospectra, core_features)::
+
     iterative_build_pseudospectra_by_hcl(list_features_sorted, feature_dataframe, ...)   # 1
     adap_gc_deconvolution(list_features, ri_model=None, ...)                             # 2
     nmf_deconvolution(list_features, feature_dataframe, ri_model=None, ...)              # 3
+
 list_pseudospectra is a list of PseudoSpectrum (same fields as asari.gcms.PseudoSpectrum);
 core_features is a set of feature IDs that are members of any pseudospectrum.
 Pseudospectrum peaks are [[mz, intensity], ...] on the peak_area scale of the feature table.
@@ -121,12 +123,14 @@ def get_clusters_by_ri_hcl(
     ):
     """
     Using RI (retention index) coupled hierarchical clustering (hcl) to find feature clusters.
+
     - the RI penalty matrix is computed vectorized (was an O(n^2) Python loop);
     - zero-variance features (NaN correlation) get distance 1 instead of breaking linkage;
     - linkage_method is exposed (default 'ward' as in asari).
 
     feature_dataframe_sorted : dataframe indexed on feature IDs, sample intensities only,
                     sorted by combined peak area, descending order.
+
     dict_features : dictionary of features, feature IDs as keys.
     Returns metClus, metClusDict.
     """
@@ -202,6 +206,7 @@ def iterative_build_pseudospectra_by_hcl(
     """
     Build pseudospectra from list_features_sorted iteratively until reaching max_core_features
     (no more than 90% of all features):
+
     - take the top step_size remaining features, RI-penalized correlation HCL (get_clusters_by_ri_hcl);
     - each cluster of >1 features is extended by correlated features (Pearson >= correlation_cut,
       RI within the RI window) among the remaining features beyond the batch;
@@ -221,10 +226,11 @@ def iterative_build_pseudospectra_by_hcl(
     - init_core_features is not a shared mutable default;
     - rounded_mzs use plain rounding.
 
-    list_features_sorted : features in asari JSON notion with 'RI', sorted by peak_area descending.
-    feature_dataframe : sample intensities, indexed by feature ID.
-    hcl_distance_cut : parameter to cut linkage tree in HCL.
-        Smaller values give tighter clusters, which are desired since they are extended after this step.
+    - list_features_sorted : features in asari JSON notion with 'RI', sorted by peak_area descending.
+    - feature_dataframe : sample intensities, indexed by feature ID.
+    - hcl_distance_cut : parameter to cut linkage tree in HCL.
+      Smaller values give tighter clusters, which are desired since they are extended after this step.
+
     returns list_pseudospectra, core_features
     """
     core_features = set(init_core_features or ())
@@ -567,6 +573,7 @@ def adap_gc_deconvolution(
     ADAP-GC 4.0 deconvolution (clustering-assisted multivariate curve resolution) on simulated EICs.
 
     Steps (dulab.adap.workflow.decomposition):
+
     1. Deconvolution windows from peak intervals [rtime_left_base, rtime_right_base]:
        split at gaps, split wider than pref_window_width by complete linkage,
        move boundaries of overlapping windows to the TIC minimum. Windows need > 4 peaks.
@@ -811,11 +818,13 @@ def nmf_deconvolution(
 
     1. Features are grouped by apex RT (MSHub kernel/histogram grouping, _mshub_rt_groups).
     2. For each group, a data matrix X (rows x features) is built:
+
        - use_time_profiles=True: for every sample s, the simulated EIC of feature f is
          intensity[s, f] * unit-area Gaussian(t); rows are (sample, time) pairs stacked.
          Summing X over time gives MSHub's samples x m/z integral matrix, so this adds peak-shape
          information to MSHub's cross-sample factorization.
        - use_time_profiles=False: X = samples x features intensities (MSHub as is).
+
     3. NMF with an adaptive number of components (MSHub rule: stop when cumulative explained
        variance gains < min_var_gain percent). H rows are component spectra.
     4. Feature f is a member of component c if its share of X[:, f] reconstructed by c is

@@ -6,7 +6,7 @@ ext_Experiment is the container for whole project data.
 sample_registry is the dict to track sample information and status,
 outside class to facilitate multiprocessing.
 Heavy lifting is in constructors.CompositeMap,
-    which contains MassGrid for correspondence, and FeatureList from feature/peak detection.
+which contains MassGrid for correspondence, and FeatureList from feature/peak detection.
 
 """
 import time

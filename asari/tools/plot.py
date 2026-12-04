@@ -307,7 +307,7 @@ def plot_peaks_masstrace(sample, mzstr, outfile='masstrace_plot.pdf'):
 def plot_peaks():
 
     """
-    visualizing peaks:
+    visualizing peaks::
 
         In [211]: plt.plot(Y, '.')
         Out[211]: [<matplotlib.lines.Line2D at 0x7f30b8c33d30>]

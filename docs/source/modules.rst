@@ -10,6 +10,7 @@ Module Index
     asari_experiment
     asari_constructors
     asari_chromatograms
+    asari_mzml_reader
     asari_samples
     asari_peaks
     asari_mass_functions

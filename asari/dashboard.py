@@ -115,13 +115,8 @@ def cmapplot_mass_tracks(cmap, rt_list, color, track_id_number):
     Parameters
     ----------
     cmap :
-        CMAP as from ext_Experiment {
-            '_number_of_samples_': self.CMAP._number_of_samples_,
-            'rt_length': self.CMAP.rt_length,
-            'dict_scan_rtime': self.CMAP.dict_scan_rtime,
-            'list_mass_tracks': self.CMAP.composite_mass_tracks,
-            'MassGrid': dict(self.CMAP.MassGrid),
-        }
+        CMAP as from ext_Experiment (cmap.pickle), with keys '_number_of_samples_', 'rt_length',
+        'dict_scan_rtime', 'list_mass_tracks' and 'MassGrid' (see ext_Experiment.export_CMAP_pickle).
     rt_list :
         list of retention time
     color :
@@ -605,7 +600,7 @@ def _normalize_annotation_record(entry, index):
 def read_annotation_project(datadir):
     """
     Read an asari annotation directory (project.json with run == 'annotate').
-    Annotated spectra are read from Annotated_pseudospectra_*.json (GC) or *_MS2_annotation.json (LCMSMS, MSMS).
+    Annotated spectra are read from ``Annotated_pseudospectra_*.json`` (GC) or ``*_MS2_annotation.json`` (LCMSMS, MSMS).
     The mirror plots use experimental peaks (peaks or peaks_as_features) and library spectra (peaks_in_lib)
     stored in the JSON file.
 

@@ -5,6 +5,7 @@ Annotation links compound identity to features measured in an experiment.
 
 - For LC-MS, annotation follows [L1.lib -> features].
 - For LC-MS/MS, annotation follows [MS2 -> L2.lib -> features].
+
 Where lib is a compound library with m/z and retention time (and CCS etc.), to be matched to experimentally measured parameters.
 
 MS2 involves clustering of experimental spectra and database search. The result can be in compatible `lib` format.
@@ -99,11 +100,13 @@ class LCMSMS_Annotation:
     Annotation of MS/MS spectra (LCMSMS or MSMS workflow) against a spectral library (--db).
 
     Library formats, by file extension:
+
     - .npz (default, recommended): ms2batch SpectralIndex, searched in batch mode (vectorized, NumPy only).
       Build once by `python -m asari.ms2batch index library.msp library.npz`.
     - .msp, .mgf, .json: plain spectra, indexed in memory as SpectralIndex, then searched in batch mode.
     - .pkl, .pickle: FlashEntropySearch pickle, searched per spectrum (legacy).
       Pickle is not secure for sharing databases; convert by `python -m asari.ms2batch index library.pkl library.npz`.
+
     Both search modes give the same entropy and cosine scores.
 
     Input spectra are from asari `process` (LCMSMS or MSMS workflow), in JSON (ms2_spectra.json)
@@ -411,7 +414,9 @@ class LCMS_Annotation:
 
     def read_cpd_entries(self, _database_file):
         """
-        Input format example: [
+        Input format example::
+
+            [
                 {
                 "inchikey": "DDRJAANPRJIHGJ-UHFFFAOYSA-N",
                 "name": "Creatinine",
@@ -420,16 +425,18 @@ class LCMS_Annotation:
                 "monoisotopic_molecular_weight": 113.058911861,
                 "RTI_RP_NORMAN": 107.23, ...
                 }, ...
-        ]
+            ]
 
         Neutral mass is taken from `monoisotopic_molecular_weight` or `neutral_formula_mass`
         (or `neutral_mass`, `monoisotopic_mass`); entries without any are skipped.
 
         returns list of features, considering primary adducts.
-        Each adduct of a compound is a "feature", in format similar to v3_authlib2024_hilicpos.json:
+        Each adduct of a compound is a "feature", in format similar to v3_authlib2024_hilicpos.json::
+
             {'id': 'MDB0000003r1_M+H+', 'mz': 114.066188, 'rtime': None, 'ion': 'M+H+', 'isotope': 'M0',
              'name': 'Creatinine', 'identifier': 'MDB0000003r1', 'formula': 'C4H7N3O',
              'neutral_mass': 113.058911861, 'inchikey': 'DDRJAANPRJIHGJ-UHFFFAOYSA-N'}
+
         Ions are M+H+ (pos) or M-H- (neg), plus adducts from adduct_search_patterns_pos/neg
         (relative to M+H+ or M-H-), named as khipu modifications (e.g. 'Na/H', 'ACN'),
         so that they are comparable to khipu results. Only singly charged M0 ions are generated.
@@ -575,6 +582,7 @@ class LCMS_Annotation:
     def export_feature_annotation(self, matched_results):
         """
         Export feature annotation to JSON and tsv files, in self.outdir:
+
         - Features_<project>.tsv, one row per matched pair of feature and library entry,
           in the order of the input feature table; features without match are not included.
         - Annotated_features_<project>.json, meta data and list of matched features,
@@ -696,8 +704,10 @@ def combine_preannotation(matched_results, list_empCpds, dict_lib_entries, mode=
     For each empCpd, candidate library entries are the direct matches of its features,
     whose neutral mass is consistent with empCpd neutral_formula_mass (within mz_tolerance_ppm).
     In conflicts, the best candidates are selected by, in order:
-        1) M0 over isotopes in library entry;
-        2) more common ions (get_ion_priority).
+
+    1) M0 over isotopes in library entry;
+    2) more common ions (get_ion_priority).
+
     All candidates tied for best (e.g. isomers) are assigned to all features in the empCpd,
     replacing their direct matches.
 
@@ -793,11 +803,13 @@ class GCMS_Annotation:
     GC-MS annotation against a spectral library (MSP or JSON).
 
     Workflows, by input and parameters['search_algorithm']:
+
     - feature table (.tsv), 'reverse': library spectra are matched to features within
       m/z and RI windows (batch_lib_reverse_search_score). Requires high resolution data.
     - feature table (.tsv), 'forward': features are deconvoluted into pseudospectra
       (parameters['deconvolution_algorithm']), then searched forward (pseudospectra_workflow).
     - pseudospectra (.json or .msp, e.g. from `asari deconvolute`): forward search only.
+
     Forward search uses high resolution m/z if parameters['hires'], else unit m/z.
 
     RI comes from an RI column in the feature table, or from parameters['kovats'].
@@ -884,6 +896,7 @@ class GCMS_Annotation:
 
         list_query_spectra : pseudospectra as dicts, from port_pseudospectrum_to_json
             or loaded from JSON/MSP files (normalized by standardize_query_spectra).
+
         dict_features : features by ID, if available (from a feature table), for export.
 
         Returns list_empCpds, feature_anno_list.

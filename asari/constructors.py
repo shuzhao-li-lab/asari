@@ -256,7 +256,7 @@ def consensus_rtime_offset(candidate_deltas, tolerance=3.0):
     Global offset (observed - expected rtime) supported by most standards.
     candidate_deltas: per standard, list of deltas of its candidate peaks.
     Each candidate delta is tried as offset; the one with most standards having a candidate within
-    tolerance seconds wins (ties: smaller |offset|), refined as median of those nearest candidates.
+    tolerance seconds wins (ties: smaller ``|offset|``), refined as median of those nearest candidates.
     Returns (offset, number of supporting standards); (0.0, 0) without candidates.
     """
     all_deltas = sorted({d for ds in candidate_deltas for d in ds})
@@ -300,8 +300,10 @@ def tic_cluster_samples(registry, sample_ids, reference_sample_id, outdir,
 
     Each sample's TIC (sample_registry 'tic', per MS1 scan) is averaged in n_bins retention time bins
     over the RT range shared by all samples, with the run start and end trimmed by `trim` (fraction),
-    and log10 transformed. The distance between two samples combines TIC shape and level:
-        (1 - Pearson r of the profiles) + level_weight * |difference of median log10 TIC|,
+    and log10 transformed. The distance between two samples combines TIC shape and level::
+
+        (1 - Pearson r of the profiles) + level_weight * |difference of median log10 TIC|
+
     so that a 2-fold lower TIC (e.g. blanks) adds 0.3. Samples are clustered by average linkage,
     and the tree is cut at distance_cutoff. The cut is lenient on purpose: groups are meant to
     separate samples that RT alignment cannot handle together (e.g. blanks, a different method),

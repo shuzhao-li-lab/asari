@@ -1,13 +1,15 @@
 """
 Various functions for different workflows, within main Asari process or standalone.
+
 - extracting MS2 spectra from mzML files
 - matching MS2 to separate MS1 table
 - ddMS2 de novo processing
 
-Example use to matching the best to LC-MS1 features from asari:
-python3 get_ms2_data.py Feature_table.tsv \\
-    ../LCMS/ddMS2_hilicpos_files/ --rt_tol 30 \\
-    --output_json ms2_hilicpos_asari_project_92125241.json > processing_hilicpos_ms2_log.txt
+Example use to matching the best to LC-MS1 features from asari::
+
+    python3 get_ms2_data.py Feature_table.tsv \\
+        ../LCMS/ddMS2_hilicpos_files/ --rt_tol 30 \\
+        --output_json ms2_hilicpos_asari_project_92125241.json > processing_hilicpos_ms2_log.txt
 """
 
 import os
@@ -100,9 +102,11 @@ def get_ms1_match_to_ms2cluster(db_matched_cluster, list_ms1_spectra, mz_tol_ppm
     list_ms1_spectra can be loaded from json:
     e.g. json.load(open(workdir+'SD_250708_097_MS1.json'))
 
-    db_matched_cluster = {
-        'DB_record': {}, 'matched_spectra': [(), ...]
-    }
+    db_matched_cluster::
+
+        {
+            'DB_record': {}, 'matched_spectra': [(), ...]
+        }
 
     return best_ms2_spec, best_ms1_peak
     """

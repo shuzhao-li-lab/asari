@@ -65,16 +65,18 @@ def search(library, queries, method='identity', ms1_tolerance=0.01, ms2_toleranc
     """
     Search a batch of query spectra against a library index.
 
-    library     SpectralIndex (needs the fragment index for open search).
-    queries     SpectralIndex, or a list of spectrum dicts, which are cleaned
-                with the library's parameters.
-    method      'identity' (precursor within ms1_tolerance Da) or 'open'.
-    top_k       keep at most this many hits per query (None: all).
-    min_score   keep hits with score >= min_score (hits always share >= 1 peak).
-    exclude_self  drop hits where query_idx == library_idx, for all-vs-all
-                search of a dataset against itself.
-    max_pairs   matched peak pairs per chunk; small chunks stay in CPU cache.
-    n_threads   process chunks in parallel threads.
+    Parameters::
+
+        library     SpectralIndex (needs the fragment index for open search).
+        queries     SpectralIndex, or a list of spectrum dicts, which are cleaned
+                    with the library's parameters.
+        method      'identity' (precursor within ms1_tolerance Da) or 'open'.
+        top_k       keep at most this many hits per query (None: all).
+        min_score   keep hits with score >= min_score (hits always share >= 1 peak).
+        exclude_self  drop hits where query_idx == library_idx, for all-vs-all
+                    search of a dataset against itself.
+        max_pairs   matched peak pairs per chunk; small chunks stay in CPU cache.
+        n_threads   process chunks in parallel threads.
 
     Returns SearchResult.
     """

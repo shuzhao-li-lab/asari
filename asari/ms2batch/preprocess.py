@@ -1,7 +1,8 @@
 """
 Batch preprocessing of MS/MS spectra, vectorized over all spectra at once.
 
-Spectra are held in a packed (CSR-like) layout:
+Spectra are held in a packed (CSR-like) layout::
+
     mz, intensity : float32 arrays of all peaks, sorted by m/z within each spectrum
     offsets       : int64 array of length n_spectra + 1; spectrum i owns
                     peaks offsets[i]:offsets[i+1]

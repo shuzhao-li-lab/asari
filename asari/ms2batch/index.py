@@ -7,7 +7,7 @@ dataset-vs-dataset search only indexes each side once.
 On-disk format (.npz, uncompressed, no pickle)
 ----------------------------------------------
 A standard NumPy .npz archive, readable with np.load(path, allow_pickle=False).
-Every member is a plain numeric array; nothing is executed on load.
+Every member is a plain numeric array; nothing is executed on load. Members::
 
     header             uint8   UTF-8 JSON: format name/version, parameters, counts
     precursor_mz       float64 (n,)    sorted ascending, NaN last

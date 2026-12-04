@@ -549,13 +549,14 @@ def savitzky_golay_spline(good_landmark_peaks, selected_reference_landmark_peaks
     """
     Placeholder.
     Modified Savitzky-Golay filter followed by spline fitting - pls follow format in rt_lowess.
-    Because our data are not equally spaced, sav-gol method may produce undesired errors.
-    # UnivariateSpline can't handle redundant values -
-    spl = UnivariateSpline(xx, yy, )
-    sample.rt_calibration_function = spl
-    # rt_remap_dict will be used for index mapping to the reference sample;
-    for ii in sample.rt_numbers:
-        sample.rt_remap_dict[ii] = round(spl(ii), None)
+    Because our data are not equally spaced, sav-gol method may produce undesired errors. Draft::
+
+        # UnivariateSpline can't handle redundant values -
+        spl = UnivariateSpline(xx, yy, )
+        sample.rt_calibration_function = spl
+        # rt_remap_dict will be used for index mapping to the reference sample;
+        for ii in sample.rt_numbers:
+            sample.rt_remap_dict[ii] = round(spl(ii), None)
     """
     pass
 

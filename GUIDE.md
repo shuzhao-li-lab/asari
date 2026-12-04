@@ -733,16 +733,21 @@ Asari is designed to run > 1000 samples on a laptop computer. The performance is
 
 When a study has N (default 10) or fewer samples, the MassGrid assembly uses a slower algorithm to compensate statistical distribution. Both MassGrid methods scale to dense data: aligning 50K m/z values per sample takes about 0.2 s, 200K about 1.5 s.
 
-Benchmark of `asari process -c 4` (Apple M4, 16 GB), version 2.0.0 vs 2.1 (2.1.5 for the first three datasets, 2.1.6 for the last); 1.19.3 performed the same as 2.0.0:
+Benchmark of `asari process -c 4` (Apple M4, 10 cores, 16 GB), version 1.13.1 vs 2.1.13, median of 3 runs
+(1.13.1 with `--anno False`, i.e. processing only; both versions with the same numpy, scipy and pandas):
 
 | Dataset | Samples | mzML size | CPU time (s) | Wall time (s) | Peak memory, all processes (MB) |
 |---|---|---|---|---|---|
-| LC HILIC positive | 8 | 80 MB | 12.8 → 8.2 | 6.5 → 4.2 | 1,572 → 1,380 |
-| LC HILIC positive, with blanks | 47 | 647 MB | 76.0 → 54.4 | 36.3 → 32.2 | 2,071 → 2,112 |
-| GC, SRM 1958 | 11 | 806 MB | 137.8 → 88.5 | 56.8 → 44.3 | 4,494 → 3,804 |
-| GC, Metabolomics Workbench ST001800 | 264 | 24 GB | 2,653 → 902 | 798 → 509 | 6,013 → 5,229 |
+| LC HILIC positive | 8 | 80 MB | 26.4 → 4.7 | 12.5 → 1.9 | 2,662 → 747 |
+| LC HILIC positive, with blanks | 47 | 647 MB | 79.0 → 20.2 | 35.8 → 6.2 | 2,756 → 1,601 |
+| GC, SRM 1958 | 11 | 806 MB | 138.7 → 25.2 | 56.6 → 9.2 | 5,292 → 2,519 |
 
-The gain is mostly from vectorized mass track extraction and sparse mass track storage (version 2.1.0).
+A large GC study, Metabolomics Workbench ST001800 (264 samples, 24 GB mzML), with `--workflow GC --kovats`, `-c 4`:
+version 2.1.6 902 s CPU, 509 s wall, 5,229 MB peak memory; version 2.1.14 341 s CPU, 141 s wall, 3,862 MB.
+
+The gains in version 2.1 are from vectorized mass track extraction and sparse mass track storage (2.1.0),
+a direct mzML reader for MS1 spectra (2.1.10), closed-form peak shape evaluation (2.1.11), and more steps in parallel
+(RT calibration, composite mass tracks, peak areas per sample; 2.1.9 to 2.1.12). See VERSION_LOG for details.
 
 ## Platforms, Anaconda and Docker
 

@@ -6,12 +6,14 @@ from asari.tools.ms2 import extract_all_spectra_form_file
 
 def summarize_ms_file(infile, nspec_plot=50, offset_n=100, width=10, height=6,
                       title='', outfile='ms_summary.pdf'):
-    """Plot characteristics and summary of a mass spec file, GC/LC-MS or MS/MS.
-    {
-        number_spectra_level1
-        number_spectra_level2
-        max_rtime
-    }
+    """
+    Plot characteristics and summary of a mass spec file, GC/LC-MS or MS/MS. Summary::
+
+        {
+            number_spectra_level1
+            number_spectra_level2
+            max_rtime
+        }
     """
     [ms1_spectra, ms2_spectra, others] = extract_all_spectra_form_file(
         infile, min_intensity=100, MS2_peak_limit=999999)

@@ -338,7 +338,9 @@ class ext_Experiment:
         """
         Export main CMAP data and MassGrid to pickle, which can be used for visual data exploration.
 
-        Included in exported pickle:{
+        Included in exported pickle::
+
+            {
             '_number_of_samples_': self.CMAP._number_of_samples_,
             'rt_length': self.CMAP.rt_length,
             'rt_reference_landmarks': [p['apex']
@@ -350,12 +352,14 @@ class ext_Experiment:
             'list_mass_tracks': self.CMAP.composite_mass_tracks,
             'MassGrid': dict(self.CMAP.MassGrid),}
 
-        rt_records includes for each sample: {
+        rt_records includes for each sample::
+
+            {
             'sample_id': self.sample_id,
             'name': self.name,
             'rt_landmarks': self.rt_landmarks,
             'reverse_rt_cal_dict': self.reverse_rt_cal_dict,
-        }
+            }
 
         Note
         ----

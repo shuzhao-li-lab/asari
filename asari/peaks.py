@@ -646,7 +646,7 @@ def evaluate_gaussian_peak_on_intensity_list(intensity_list, height, apex, left,
 
 def fit_gaussian__(xx, yy, p0):
     """
-    Least-squares fit of gaussian_function__ to (xx, yy), Levenberg-Marquardt with analytic Jacobian.
+    Least-squares fit of ``gaussian_function__`` to (xx, yy), Levenberg-Marquardt with analytic Jacobian.
     Same model and algorithm as scipy curve_fit (method 'lm', which calls leastsq),
     without the covariance matrix, which is not used here.
     The analytic Jacobian replaces finite differences (3 extra model evaluations per iteration),

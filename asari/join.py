@@ -37,12 +37,13 @@ def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='st
     This joins data from multiple feature tables using the same LC/GC-MS method.
     Batch correction of intensities should be performed after joining.
 
-    file_list_paths : a text file containing list of paths, one per line
-    parameters : dict, containing parameters as typical Asari processing
-    keep_order : if True, the first table is the reference; else the table of most features.
-    on_rt_failure : 'stop' (raise ValueError) or 'skip' when RT alignment of a table to the reference fails
-        (fewer than peak_number_rt_calibration landmark features); 'skip' leaves the table out of the join
-        and continues with the others (listed in skipped_tables.tsv).
+    - file_list_paths : a text file containing list of paths, one per line
+    - parameters : dict, containing parameters as typical Asari processing
+    - keep_order : if True, the first table is the reference; else the table of most features.
+    - on_rt_failure : 'stop' (raise ValueError) or 'skip' when RT alignment of a table to the reference fails
+      (fewer than peak_number_rt_calibration landmark features); 'skip' leaves the table out of the join
+      and continues with the others (listed in skipped_tables.tsv).
+
     Returns (output directory, list of skipped tables as (path, reason)).
 
     Treat each table as a virtual "sample".
@@ -59,12 +60,13 @@ def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='st
     (max feature peak_area per mass track), with mass calibration triggered by correction_tolerance_ppm
     (1 default); no satellite tracks, as close tracks are combined later in consolidate_track_features.
 
-    Format of composite feature is like:
-    {'id': 'F00000501m', 'mz': 284.2945, 'rtime': 1116.97, 'parent_masstrack_id': 107, 'height': 150503047, 'rtime_left_base': 1115.77, 'rtime_right_base': 1118.17,
-    'members': {'3A5_H_full_Feature_table.tsv': [{'id': 'F388', 'mz': 284.2947, 'apex': 1116.94}],
-    '2C19_H_full_Feature_table.tsv': [{'id': 'F366', 'mz': 284.2946, 'apex': 1116.55}],
-    '2B6_H_full_Feature_table.tsv': [{'id': 'F360', 'mz': 284.2945, 'apex': 1116.81}],
-    'WT_H_full_Feature_table.tsv': []}}
+    Format of composite feature is like::
+
+        {'id': 'F00000501m', 'mz': 284.2945, 'rtime': 1116.97, 'parent_masstrack_id': 107, 'height': 150503047, 'rtime_left_base': 1115.77, 'rtime_right_base': 1118.17,
+        'members': {'3A5_H_full_Feature_table.tsv': [{'id': 'F388', 'mz': 284.2947, 'apex': 1116.94}],
+        '2C19_H_full_Feature_table.tsv': [{'id': 'F366', 'mz': 284.2946, 'apex': 1116.55}],
+        '2B6_H_full_Feature_table.tsv': [{'id': 'F360', 'mz': 284.2945, 'apex': 1116.81}],
+        'WT_H_full_Feature_table.tsv': []}}
 
     TO-DO:
     options to use standards-calibrated RT alignment or turn off.
@@ -439,25 +441,27 @@ def consolidate_track_features(dict_sample_features, parameters, id_number, mz, 
     dict_sample_features : groups of features from each sample (table) on same mass track
     scan_time : interval used to resample peak shape (seconds)
 
-    E.g.,
-    {'3A5_H_full_Feature_table.tsv': [{'id_number': 'F25109', 'id': 'F25109', 'mz': 583.5966, 'rtime': 1221.2,
-    'apex': 1221.2, 'rtime_left_base': 1198.36, 'rtime_right_base': 1244.05, 'parent_masstrack_id': 8030, 'peak_area': 1083540630.0, 'cSelectivity': 1.0, 'goodness_fitting': 0.98, 'snr': 106.0, 'detection_counts': 9},
-                        {'id_number': 'F25110', 'id': 'F25110', 'mz': 583.5966, 'rtime': 1323.5,
-                        'apex': 1323.5, 'rtime_left_base': 1308.92, 'rtime_right_base': 1323.89, 'parent_masstrack_id': 8030, 'peak_area': 15210424.0, 'cSelectivity': 0.68, 'goodness_fitting': 0.58, 'snr': 7.0, 'detection_counts': 9}],
-    '2C19_H_full_Feature_table.tsv': [{'id_number': 'F23241', 'id': 'F23241', 'mz': 583.5964, 'rtime': 1220.358334439543,
-    'apex': 1220.15, 'rtime_left_base': 1219.89, 'rtime_right_base': 1221.47, 'parent_masstrack_id': 7661, 'peak_area': 160745369.0, 'cSelectivity': 0.19, 'goodness_fitting': 0.66, 'snr': 8.0, 'detection_counts': 9},
-                        {'id_number': 'F23242', 'id': 'F23242', 'mz': 583.5964, 'rtime': 1321.0629938933155,
-                        'apex': 1320.87, 'rtime_left_base': 1320.48, 'rtime_right_base': 1321.66, 'parent_masstrack_id': 7661, 'peak_area': 1622804.0, 'cSelectivity': 0.03, 'goodness_fitting': 0.73, 'snr': 5.0, 'detection_counts': 9}],
-    '2B6_H_full_Feature_table.tsv': [{'id_number': 'F23969', 'id': 'F23969', 'mz': 583.5963, 'rtime': 1219.4791091268726,
-    'apex': 1219.23, 'rtime_left_base': 1218.84, 'rtime_right_base': 1219.89, 'parent_masstrack_id': 7579, 'peak_area': 189816475.0, 'cSelectivity': 0.15, 'goodness_fitting': 0.56, 'snr': 8.0, 'detection_counts': 9},
-                        {'id_number': 'F23970', 'id': 'F23970', 'mz': 583.5963, 'rtime': 1220.9179464905783,
-                        'apex': 1220.68, 'rtime_left_base': 1220.68, 'rtime_right_base': 1220.68, 'parent_masstrack_id': 7579, 'peak_area': 85019880.0, 'cSelectivity': 0.13, 'goodness_fitting': 0.89, 'snr': 7.0, 'detection_counts': 9}],
-    'WT_H_full_Feature_table.tsv': [{'id_number': 'F22899', 'id': 'F22899', 'mz': 583.5964, 'rtime': 1223.5767717154906,
-    'apex': 1223.57, 'rtime_left_base': 1223.04, 'rtime_right_base': 1225.14, 'parent_masstrack_id': 7830, 'peak_area': 157757246.0, 'cSelectivity': 0.23, 'goodness_fitting': 0.76, 'snr': 5.0, 'detection_counts': 9},
-                        {'id_number': 'F22900', 'id': 'F22900', 'mz': 583.5964, 'rtime': 1320.4266479964485,
-                        'apex': 1320.35, 'rtime_left_base': 1319.17, 'rtime_right_base': 1320.61, 'parent_masstrack_id': 7830, 'peak_area': 1890897.0, 'cSelectivity': 0.04, 'goodness_fitting': 0.64, 'snr': 6.0, 'detection_counts': 9}]}
+    E.g.::
+
+        {'3A5_H_full_Feature_table.tsv': [{'id_number': 'F25109', 'id': 'F25109', 'mz': 583.5966, 'rtime': 1221.2,
+        'apex': 1221.2, 'rtime_left_base': 1198.36, 'rtime_right_base': 1244.05, 'parent_masstrack_id': 8030, 'peak_area': 1083540630.0, 'cSelectivity': 1.0, 'goodness_fitting': 0.98, 'snr': 106.0, 'detection_counts': 9},
+                            {'id_number': 'F25110', 'id': 'F25110', 'mz': 583.5966, 'rtime': 1323.5,
+                            'apex': 1323.5, 'rtime_left_base': 1308.92, 'rtime_right_base': 1323.89, 'parent_masstrack_id': 8030, 'peak_area': 15210424.0, 'cSelectivity': 0.68, 'goodness_fitting': 0.58, 'snr': 7.0, 'detection_counts': 9}],
+        '2C19_H_full_Feature_table.tsv': [{'id_number': 'F23241', 'id': 'F23241', 'mz': 583.5964, 'rtime': 1220.358334439543,
+        'apex': 1220.15, 'rtime_left_base': 1219.89, 'rtime_right_base': 1221.47, 'parent_masstrack_id': 7661, 'peak_area': 160745369.0, 'cSelectivity': 0.19, 'goodness_fitting': 0.66, 'snr': 8.0, 'detection_counts': 9},
+                            {'id_number': 'F23242', 'id': 'F23242', 'mz': 583.5964, 'rtime': 1321.0629938933155,
+                            'apex': 1320.87, 'rtime_left_base': 1320.48, 'rtime_right_base': 1321.66, 'parent_masstrack_id': 7661, 'peak_area': 1622804.0, 'cSelectivity': 0.03, 'goodness_fitting': 0.73, 'snr': 5.0, 'detection_counts': 9}],
+        '2B6_H_full_Feature_table.tsv': [{'id_number': 'F23969', 'id': 'F23969', 'mz': 583.5963, 'rtime': 1219.4791091268726,
+        'apex': 1219.23, 'rtime_left_base': 1218.84, 'rtime_right_base': 1219.89, 'parent_masstrack_id': 7579, 'peak_area': 189816475.0, 'cSelectivity': 0.15, 'goodness_fitting': 0.56, 'snr': 8.0, 'detection_counts': 9},
+                            {'id_number': 'F23970', 'id': 'F23970', 'mz': 583.5963, 'rtime': 1220.9179464905783,
+                            'apex': 1220.68, 'rtime_left_base': 1220.68, 'rtime_right_base': 1220.68, 'parent_masstrack_id': 7579, 'peak_area': 85019880.0, 'cSelectivity': 0.13, 'goodness_fitting': 0.89, 'snr': 7.0, 'detection_counts': 9}],
+        'WT_H_full_Feature_table.tsv': [{'id_number': 'F22899', 'id': 'F22899', 'mz': 583.5964, 'rtime': 1223.5767717154906,
+        'apex': 1223.57, 'rtime_left_base': 1223.04, 'rtime_right_base': 1225.14, 'parent_masstrack_id': 7830, 'peak_area': 157757246.0, 'cSelectivity': 0.23, 'goodness_fitting': 0.76, 'snr': 5.0, 'detection_counts': 9},
+                            {'id_number': 'F22900', 'id': 'F22900', 'mz': 583.5964, 'rtime': 1320.4266479964485,
+                            'apex': 1320.35, 'rtime_left_base': 1319.17, 'rtime_right_base': 1320.61, 'parent_masstrack_id': 7830, 'peak_area': 1890897.0, 'cSelectivity': 0.04, 'goodness_fitting': 0.64, 'snr': 6.0, 'detection_counts': 9}]}
 
     From the above examples:
+
     a) RT calibration did not shift much of original values, e.g. 2B6_H was  1219.23 & 1220.68
     b) Most tables have two distinct features around 1221 and 1321
     c) Split features exist, e.g. 2B6_H was  1219.23 & 1220.68 (if chromatography isn't good enough, not a problem of the software).
