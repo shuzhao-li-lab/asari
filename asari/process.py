@@ -14,7 +14,6 @@ import os
 import pickle
 import numpy as np
 
-import json_tricks as json
 from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
 from .mass_functions import all_mass_paired_mapping
@@ -249,7 +248,8 @@ def process_by_groups(EE, parameters, user_reference=None):
                     f"{','.join(r['unaligned_samples'])}\t{','.join(r['samples'])}\n")
     desc = dict(parameters, sample_groups=[{k: v for k, v in r.items() if k not in ('outdir', 'table')} for r in results])
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
-        f.write(json.dumps(desc, indent=2))
+        import json_tricks
+        f.write(json_tricks.dumps(desc, indent=2))
     n_main = sum(1 for _ in open(main_table)) - 1
     print(f"\nFeature table of group 1 and {len(joined)} joined group(s): {n_main} features, written to {main_table}.")
     not_joined = [r['group'] for r in others if r not in joined]

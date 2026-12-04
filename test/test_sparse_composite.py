@@ -3,6 +3,8 @@ Composite mass tracks and peak areas from sparse mass tracks (asari 2.1.8) must 
 add_remapped_sparse_tracks, CompositeMap.build_composite_tracks (incl. satellite tracks),
 CompositeMap.extract_peak_area_sum_sparse, SparseMassTracks, prefetch_sparse_masstracks.
 """
+import io
+import contextlib
 import unittest
 from types import SimpleNamespace
 import numpy as np
@@ -142,6 +144,35 @@ class TestCompositeMapSparse(unittest.TestCase):
                          for S in self.samples for k, t in self.mass_grid[S.name].items() if not np.isnan(t))
         self.assertEqual(n_spectra, expected_n)
         self.assertTrue(all('sample' in sp for t in cmap.composite_mass_tracks.values() for sp in t['ms2_spectra']))
+
+    def test_parallel_rt_calibration(self):
+        # calibrate_sample_RT in forked workers: results, rt_standards_records and log applied in sample order
+        def fake_calibrate(cmap, SM, tracks, calibration_fuction=None, **kwargs):
+            n = int(SM.name[1:])
+            SM.rt_cal_dict = {k: k + n for k in range(5)}
+            SM.reverse_rt_cal_dict = {k + n: k for k in range(5)}
+            SM.rt_landmarks, SM.is_rt_aligned = [n, len(tracks)], n % 2 == 1
+            cmap.rt_standards_records.append({'sample': SM.name, 'n_tracks': len(tracks)})
+            print("\tgood_landmark_peaks: ", n)
+
+        outputs = []
+        for cores in (1, 3):
+            samples = [FakeSample(name='S%d' % ii, is_reference=ii == 0, is_rt_aligned=ii == 0,
+                                  tracks=_tracks(5, 50, ii), rt_cal_dict={}, reverse_rt_cal_dict={},
+                                  rt_landmarks=[])
+                       for ii in range(6)]
+            grid = pd.DataFrame(dict({'mz': [100.0, 101.0]}, **{S.name: [0, 1] for S in samples}), index=[1, 3])
+            cmap = _composite_map(samples, grid, 58, {})
+            cmap.experiment.parameters.update({'rt_align_on': True, 'multicores': cores})
+            cmap.calibrate_sample_RT = lambda SM, tracks, **kw: fake_calibrate(cmap, SM, tracks, **kw)
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                cmap.build_composite_tracks()
+            outputs.append(([(S.rt_cal_dict, S.reverse_rt_cal_dict, S.rt_landmarks, S.is_rt_aligned) for S in samples],
+                            cmap.rt_standards_records, log.getvalue()))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual([r['sample'] for r in outputs[1][1]], ['S%d' % ii for ii in range(1, 6)])
+        self.assertEqual(outputs[1][0][3][2], [3, 5])
 
     def test_extract_peak_area_sum_sparse(self):
         cmap = _composite_map(self.samples, self.mass_grid, self.width, self.satellites)

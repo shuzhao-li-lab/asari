@@ -165,15 +165,22 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
 
     Yields
     ------
-    (mz, scan, intensity) arrays of each good bin, which can form a single mass track,
+    (mz, scan, intensity) arrays of each good bin, sorted by m/z, which can form a single mass track,
     or span larger m/z region if the m/z values cannot be resolved into discrete tracks here.
+
+    Note
+    ----
+    Data points are sorted once by m/z; 0.001 bins (truncated m/z * 1000, monotonic in m/z)
+    and merged bins are then contiguous slices.
     """
     if not len(mz):
         return
-    keys = (mz * 1000).astype(np.int64)                     # truncation, as int(mz * 1000)
-    order = np.argsort(keys, kind='stable')
-    keys = keys[order]
-    uniq, starts, counts = np.unique(keys, return_index=True, return_counts=True)
+    order = np.argsort(mz)
+    mz, scan, intensity = mz[order], scan[order], intensity[order]
+    keys = (mz * 1000).astype(np.int64)                     # truncation, as int(mz * 1000); sorted
+    starts = np.concatenate(([0], np.flatnonzero(np.diff(keys)) + 1))
+    counts = np.diff(np.concatenate((starts, [len(keys)])))
+    uniq = keys[starts]
     keep = counts >= min_timepoints
     ks, starts, counts = uniq[keep], starts[keep], counts[keep]
     if not len(ks):
@@ -186,15 +193,20 @@ def get_thousandth_bins_array(mz, scan, intensity, mz_tolerance_ppm=5, min_timep
     gap_allowed = 2
     check_max_len = 4 * min_timepoints                       # give longer traces a pass for now
     min_check_val = gap_allowed + min_timepoints - 1         # step is 4 in five consecutive values without gap
-    for group in np.split(np.arange(len(ks)), breaks):
-        idx = order[np.concatenate([np.arange(starts[g], starts[g] + counts[g]) for g in group])] \
-            if len(group) > 1 else order[starts[group[0]]: starts[group[0]] + counts[group[0]]]
+    group_first = np.concatenate(([0], breaks))
+    group_last = np.concatenate((breaks - 1, [len(ks) - 1]))
+    for g0, g1 in zip(group_first.tolist(), group_last.tolist()):
+        # 0.001 bins of the group, without the small bins in between (counts < min_timepoints)
+        if g0 == g1 or starts[g1] - starts[g0] == counts[g0:g1].sum():
+            idx = slice(starts[g0], starts[g1] + counts[g1])
+        else:
+            idx = np.concatenate([np.arange(starts[g], starts[g] + counts[g]) for g in range(g0, g1 + 1)])
         bin_intensity = intensity[idx]
         if bin_intensity.max() < min_peak_height:
             continue
         bin_scan = scan[idx]
         # check the presence of min consecutive RT in small traces, to filter out more noises
-        if len(idx) < check_max_len:
+        if len(bin_scan) < check_max_len:
             rts = np.sort(bin_scan)
             if (rts[min_timepoints - 1:] - rts[:len(rts) - min_timepoints + 1]).min() > min_check_val:
                 continue
@@ -211,8 +223,10 @@ def bin_to_mass_tracks_array(mz, scan, intensity, rt_length, mz_tolerance_ppm=5)
     -------
     a list of massTracks as [(mz, np.array(intensities at full rt range)), ...].
     """
-    order = np.lexsort((intensity, scan, mz))                # as sorting (mz, scan, intensity) tuples
-    mz, scan, intensity = mz[order], scan[order], intensity[order]
+    if len(mz) > 1 and (np.diff(mz) < 0).any():
+        # by m/z; order among equal m/z does not change results (track m/z from median and argmax)
+        order = np.argsort(mz, kind='stable')
+        mz, scan, intensity = mz[order], scan[order], intensity[order]
     mz_tolerance = mz[0] * 0.000001 * mz_tolerance_ppm
     # important: double tol_ range here as mean_mz falls in single tol_
     if mz[-1] - mz[0] < mz_tolerance * 2:

@@ -8,14 +8,10 @@ import time
 from functools import partial
 import yaml
 
-from .__init__ import __version__
+from . import __version__
 from .process import (process_project, read_project_dir, read_project_file) # get_mz_list, process_xics, create_export_folders
 from .default_parameters import PARAMETERS
 
-from .peek import estimate_min_peak_height, peek_single_sample
-from .deconvolute import deconvolute_project
-from .annotate import annotate_project
-from .join import join_project, JOIN_ALGORITHMS
 from .utils import build_boolean_dict, get_number_of_workers
 from khipu.parameters import normalize_workflow as normalize_khipu_workflow
 
@@ -81,14 +77,17 @@ def process(parameters):
 
 def deconvolute(parameters, args):
     """Run subcommand `deconvolute`."""
+    from .deconvolute import deconvolute_project
     deconvolute_project(args.input, parameters=parameters)
 
 def peek(parameters, args):
     """Run subcommand `peek` on a single mzML file."""
+    from .peek import peek_single_sample
     peek_single_sample(args.input, parameters=parameters)
 
 def annotate(parameters, args):
     """Run subcommand `annotate`."""
+    from .annotate import annotate_project
     annotate_project(args.input, parameters=parameters)
 
 def join(parameters, args):
@@ -96,6 +95,7 @@ def join(parameters, args):
     Run subcommand `join` by --join_algorithm: composite_table_merge (default) or rtmz on multiple feature tables;
     annotation_combine on multiple annotation results (GC, LC or LCMSMS workflow).
     """
+    from .join import join_project
     join_project(args.input, parameters=parameters)
 
 def list_workflows(parameters=None, args=None):
@@ -136,6 +136,7 @@ def update_peak_detection_params(parameters, args=None):
     """Update peak detection thresholds, by autoheight estimation or by CLI arguments."""
     if parameters['autoheight']:
         try:
+            from .peek import estimate_min_peak_height
             parameters['min_peak_height'] = estimate_min_peak_height(get_input_file_list(parameters), parameters)
             parameters['min_intensity_threshold'] = parameters['min_peak_height'] / 10
         except ValueError as err:
@@ -426,6 +427,7 @@ def update_params_from_CLI(parameters, args, debug_print=False):
         assert args.join_on_rt_failure in ('stop', 'skip'), "join_on_rt_failure must be stop or skip."
         parameters['join_on_rt_failure'] = args.join_on_rt_failure
     if args.join_algorithm:
+        from .join import JOIN_ALGORITHMS
         assert args.join_algorithm in JOIN_ALGORITHMS, \
             "join_algorithm must be one of %s." %', '.join(JOIN_ALGORITHMS)
         parameters['join_algorithm'] = args.join_algorithm

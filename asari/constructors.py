@@ -3,7 +3,9 @@ Classes of MassGrid and CompositeMap.
 """
 
 import os
+import io
 import csv
+import contextlib
 from functools import partial
 
 import pandas as pd
@@ -32,7 +34,7 @@ from .peaks import (quick_detect_unique_elution_peak,
                     get_gaussian_peakarea_on_intensity_list)
 from .samples import SimpleSample, prefetch_sparse_masstracks
 
-from .utils import bulk_process
+from .utils import bulk_process, fork_process_shared, FORK_SHARED, get_number_of_workers
 from .tools.ms2 import rt_cluster_msms
 
 
@@ -73,6 +75,27 @@ def _cluster_track_ms2_worker(item, similarity_function, rt_gap, mz_tolerance, d
             method=method, similarity_threshold=similarity_threshold, score=score
         )
     return key, track
+
+
+def _calibrate_samples_RT_batch(batch):
+    """
+    Worker of CompositeMap.build_composite_tracks: calibrate_sample_RT on samples (by index) in FORK_SHARED,
+    in a forked process. Returns per sample the results calibrate_sample_RT sets on the sample
+    (rt_cal_dict, reverse_rt_cal_dict, rt_landmarks, is_rt_aligned), its rt_standards_records and printed log.
+    """
+    cmap, samples, cal_kwargs = FORK_SHARED['cmap'], FORK_SHARED['samples'], FORK_SHARED['cal_kwargs']
+    results = []
+    for ii in batch:
+        SM = samples[ii]
+        n_records = len(cmap.rt_standards_records)
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            cmap.calibrate_sample_RT(SM, SM.get_sparse_masstracks(),
+                                     calibration_fuction=rt_lowess_calibration, **cal_kwargs)
+        results.append({'rt_cal_dict': SM.rt_cal_dict, 'reverse_rt_cal_dict': SM.reverse_rt_cal_dict,
+                        'rt_landmarks': SM.rt_landmarks, 'is_rt_aligned': SM.is_rt_aligned,
+                        'rt_standards_records': cmap.rt_standards_records[n_records:], 'log': log.getvalue()})
+    return results
 
 
 def read_rt_standards(infile):
@@ -316,13 +339,12 @@ class MassGrid:
             all.sort()
             all_bins = self.bin_track_mzs(all, self.experiment.reference_sample_id)
 
-        self.MassGrid = pd.DataFrame(
-            np.full((len(all_bins), self._number_of_samples_), None),
-            columns=self.CMAP.list_sample_names,
-        )
+        # filled as a numpy array, then one DataFrame (per-cell .iloc assignment is slow)
+        grid = np.full((len(all_bins), self._number_of_samples_), None, dtype=object)
         for jj in range(len(all_bins)):
             for (mz, track_id, sample_ii) in all_bins[jj][1]:
-                self.MassGrid.iloc[jj, sample_ii] = track_id
+                grid[jj, sample_ii] = track_id
+        self.MassGrid = pd.DataFrame(grid, columns=self.CMAP.list_sample_names)
 
         mz_list = [x[0] for x in all_bins]
         self.MassGrid.insert(0, "mz", mz_list)          # add extra col for mz
@@ -890,6 +912,19 @@ class CompositeMap:
         # add to export mz and rtime of good reference landmarks
         if self.experiment.parameters['debug_rtime_align']:
             self.export_reference_sample()
+        cal_kwargs = dict(cal_min_peak_height=cal_min_peak_height, MIN_PEAK_NUM=MIN_PEAK_NUM,
+                          MAX_RETENTION_SHIFT=MAX_RETENTION_SHIFT, NUM_ITERATIONS=NUM_ITERATIONS)
+        # RT calibration of samples in parallel (independent per sample), results applied in sample order below;
+        # serial in the loop when debug_rtime_align (plots), or one core
+        calibrations = {}
+        to_calibrate = [SM for SM in self.experiment.all_samples if not SM.is_reference] \
+            if self.experiment.parameters['rt_align_on'] else []
+        if len(to_calibrate) > 1 and not self.experiment.parameters['debug_rtime_align'] \
+                and get_number_of_workers(self.experiment.parameters['multicores']) > 1:
+            results = fork_process_shared(_calibrate_samples_RT_batch,
+                                          {'cmap': self, 'samples': to_calibrate, 'cal_kwargs': cal_kwargs},
+                                          len(to_calibrate), self.experiment.parameters['multicores'])
+            calibrations = {SM.name: r for SM, r in zip(to_calibrate, results)}
         #
         #  do not use bulk_process, too much slower than loading each pickle, which is limited by disk io anyway;
         #  the next sample is loaded in a background thread (prefetch_sparse_masstracks)
@@ -901,17 +936,18 @@ class CompositeMap:
                 print("\t\tgood_reference_landmark_peaks: ", len(self.good_reference_landmark_peaks))
             else:
                 if self.experiment.parameters['rt_align_on']:
-                    if self.experiment.parameters['debug_rtime_align']:
-                        cal_func = rt_lowess_calibration_debug
+                    if SM.name in calibrations:
+                        r = calibrations[SM.name]
+                        SM.rt_cal_dict, SM.reverse_rt_cal_dict = r['rt_cal_dict'], r['reverse_rt_cal_dict']
+                        SM.rt_landmarks, SM.is_rt_aligned = r['rt_landmarks'], r['is_rt_aligned']
+                        self.rt_standards_records += r['rt_standards_records']
+                        print(r['log'], end='')
                     else:
-                        cal_func = rt_lowess_calibration
-
-                    self.calibrate_sample_RT(SM, list_mass_tracks,
-                                        calibration_fuction=cal_func,
-                                        cal_min_peak_height=cal_min_peak_height,
-                                        MIN_PEAK_NUM=MIN_PEAK_NUM,
-                                        MAX_RETENTION_SHIFT=MAX_RETENTION_SHIFT,
-                                        NUM_ITERATIONS=NUM_ITERATIONS)
+                        if self.experiment.parameters['debug_rtime_align']:
+                            cal_func = rt_lowess_calibration_debug
+                        else:
+                            cal_func = rt_lowess_calibration
+                        self.calibrate_sample_RT(SM, list_mass_tracks, calibration_fuction=cal_func, **cal_kwargs)
 
             # option to skip sample if not aligned
             if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned:

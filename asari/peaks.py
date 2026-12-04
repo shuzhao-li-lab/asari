@@ -385,6 +385,10 @@ def detect_evaluate_peaks_on_roi(list_intensity_roi, rt_numbers_roi,
                                    0.33 * min_peak_height,
                                    2 * noise_level
                                     )
+    # no peak can pass find_peaks (most ROIs): max below height, or prominence (<= max - min) below threshold
+    if float(max_intensity) < min_peak_height or \
+            float(max_intensity) - float(list_intensity_roi.min()) < min_prominence_threshold:
+        return list_peaks
 
     peaks, properties = find_peaks(list_intensity_roi,
                                     height=min_peak_height,
