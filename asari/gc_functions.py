@@ -328,27 +328,47 @@ def get_matched_features_per_cpd(cpd, mz_centurion_tree,
     return list of matched feature IDs.
     """
     _matched_feature_ids = []
+    ri = cpd.RI
+    seen = {}
     for peak in cpd.peaks:      # (mz, intensity)
-        q = int(peak[0] * 100)
+        peak_mz = float(peak[0]) # Microoptimization
+        q = int(peak_mz * 100)
         for ii in (q-1, q, q+1):
-            _matched_feature_ids += [feat['id'] for feat in mz_centurion_tree.get(ii, [])
-                               if abs(feat['mz'] - peak[0]) < mz_tolerance_da and
-                               abs(feat['RI'] - cpd.RI) < ri_tolerance
-                               ]
-    # redundant features are fetched above; unique IDs in order found, not set order,
-    # which varies between Python processes (str hash randomization) and changes quant_ion ties
-    return list(dict.fromkeys(_matched_feature_ids))
+            flist = mz_centurion_tree.get(ii)
+            if flist is None:
+                continue
+            for feature in flist:
+                if abs(feature['mz'] - peak_mz) >= mz_tolerance_da:
+                    continue
+                if abs(feature['RI'] - ri) >= ri_tolerance:
+                    continue
+                feature_id = feature['id']
+                if feature_id not in seen:
+                    seen[feature_id] = None
+
+    return list(seen)
 
 def distill_correlated_features(matched_feature_ids, feature_dataframe, corr_cutoff):
     """Select core set of correlated features from matched_features.
+    If all matched features have constant intensities across samples (impossible),
+    the first matched feature is selected as the quant feature and retained as the sole candidate
     """
-    correlations = feature_dataframe.loc[matched_feature_ids].T.corr()
-    quant_feature = correlations.sum(axis=0).idxmax()
-    
-    quant_correlations = correlations.loc[quant_feature]
-    keep = quant_correlations.to_numpy(copy=False) > corr_cutoff
-    selected = quant_correlations.index[keep].tolist()
-    return quant_feature, selected
+    X = feature_dataframe.loc[matched_feature_ids].to_numpy(copy=False) # Make to numpy to avoid coercions
+    # Pearson = Sum([x-xhat]*[y-yhat])/sqrt(Sum([x-xhat]**2]) * Sum([y-yhat]**2]))
+    Xm = X - X.mean(axis=1, keepdims=True) # Center by subtr the mean
+    cov = Xm @ Xm.T # Dot poduct for the sum of the multiplications
+    d = np.diag(cov)
+    den = np.sqrt(np.outer(d, d))
+    corr_mtx = np.full_like(cov, np.nan, dtype=np.float64)
+    np.divide(cov, den, out=corr_mtx, where=(den != 0))
+    corr_mtx = np.nan_to_num(corr_mtx, nan=0.0)
+    quant_feature_idx = np.argmax(np.sum(corr_mtx, axis=1))
+    quant_feature = matched_feature_ids[quant_feature_idx]
+    quant_correlations_np = corr_mtx[quant_feature_idx]
+    quant_correlations_np > corr_cutoff
+    selected = [matched_feature_ids[i] for i in np.argwhere(quant_correlations_np > corr_cutoff).flatten()]
+    # The or statement allows us to return a non empty list in case of constant features
+    return quant_feature, selected or [quant_feature]
 
 def calculate_molecular_ion(exact_mass, mz_shift=-0.000549):
     """Assuming M[+] as molecular ion in EI GC-MS.
