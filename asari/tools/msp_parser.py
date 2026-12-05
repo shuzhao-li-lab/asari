@@ -2,6 +2,7 @@
 MSP and MGF parsers.
 """
 import re
+import functools
 
 
 # Controlled vocabulary: canonical key -> variants seen in .msp files.
@@ -39,6 +40,7 @@ for _v, _variants in _MSP_variants.items():
                 MSP_dict.setdefault(_case, _v)
 
 
+@functools.lru_cache(maxsize=4096)       # keys repeat across records
 def _norm_key(k):
     """Normalize a field name: lower case, alphanumerics only."""
     return re.sub(r'[^a-z0-9]', '', str(k).lower())
@@ -46,6 +48,7 @@ def _norm_key(k):
 _NORM_VARIANTS = {canon: [_norm_key(v) for v in variants] for canon, variants in _MSP_variants.items()}
 _NUM_PEAKS_KEYS = set(_NORM_VARIANTS['Num Peaks'])
 _NUMBER = re.compile(r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?')
+_NUMBER_FULL = _NUMBER.fullmatch       # a token that is exactly one number
 
 
 def parse_ri_value(value):
@@ -154,7 +157,12 @@ def parse_msp_to_listdict(file, field_separator=':', return_peaks=True, standard
             continue
         if line[0].isdigit() or line[0] in '.(+-':
             if return_peaks:
-                peaks.extend(_parse_peak_line(line))
+                parts = line.split()
+                if len(parts) == 2 and _NUMBER_FULL(parts[0]) and _NUMBER_FULL(parts[1]):
+                    # plain 'mz intensity' (most lines), same result as _parse_peak_line
+                    peaks.append((float(parts[0]), float(parts[1])))
+                else:
+                    peaks.extend(_parse_peak_line(line))
             continue
         if field_separator in line:
             key, value = line.split(field_separator, 1)

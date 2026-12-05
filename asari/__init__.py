@@ -1,6 +1,6 @@
 """Asari, trackable and scalable Python program for high-resolution metabolomics data processing."""
 
-__version__ = "2.1.15"
+__version__ = "2.1.16"
 
 # submodules are imported on first access (asari.annotate, ...), so that `import asari` and
 # the command line load only what a subcommand needs

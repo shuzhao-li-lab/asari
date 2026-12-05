@@ -192,5 +192,20 @@ class TestRIValue(unittest.TestCase):
         self.assertEqual(e['Retention_index'], '1200.5')      # original key kept
 
 
+
+class TestPeakLineFastPath(unittest.TestCase):
+    """plain 'mz intensity' lines are parsed by a fast path (asari 2.1.16), same as _parse_peak_line."""
+    def test_same_as_parse_peak_line(self):
+        from asari.tools.msp_parser import _parse_peak_line
+        lines = ['100.05 999', '101.1\t55', '1e2 5', '.5 3', '+109 4', '100. 7', '102 33 "loss of H2O"',
+                 '(103 10) (104 20)', '105:7 106:8', '107 1e3; 108 2.5E-1', '110 11 extra', '111,12', '-1 2']
+        with tempfile.TemporaryDirectory() as d:
+            for line in lines:
+                f = os.path.join(d, 'x.msp')
+                with open(f, 'w') as fh:
+                    fh.write('Name: x\nNum Peaks: 1\n' + line + '\n')
+                self.assertEqual(parse_msp_to_listdict(f)[0]['peaks'], _parse_peak_line(line), line)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -33,7 +33,7 @@ from scipy import sparse
 
 from mass2chem.search import build_centurion_tree
 from .tools.cosine import cosine_similarity
-from .tools.ms2 import entropy_similarity
+from .tools.ms2 import entropy_similarity, batch_entropy_similarity
 from .tools.msp_parser import MSP_dict, parse_msp_to_listdict, msp_standarize, parse_ri_value
 from .utils import FORK_SHARED, fork_process_shared
 
@@ -623,7 +623,7 @@ def _score_reverse_search_batch(batch, shared=None):
     (list_cpds, dict_features, table,
      mz_tolerance_da, ri_tolerance, corr_cutoff) = shared['reverse_search']
     X, row, samples, match_index = table['X'], table['row'], table['samples'], table['index']
-    Results = []
+    Results, candidates = [], []
     for index in batch:
         cpd = list_cpds[index]
         _matched_feature_ids = match_index.get_matched_feature_ids(cpd, mz_tolerance_da, ri_tolerance)
@@ -648,26 +648,28 @@ def _score_reverse_search_batch(batch, shared=None):
                             # dict_features[feat]['peak_area']] # if using composite peak area
                         for feat in _matched_feature_ids])
         if _peaks.any():
-            # calculate_entropy_similarity
-            entropy_score = entropy_similarity(
-                _peaks, cpd.peaks,
-                ms2_tolerance_in_da = mz_tolerance_da,
-            )
-            # cosine_similarity
-            cosine_score, num_matched_peaks = cosine_similarity(
-                _peaks, cpd.peaks,
-                mz_tolerance=mz_tolerance_da,
-            )
-            Results.append((index, {
-                'quant_feature': quant_feature,
-                'sample': best_sample,
-                'quant_feature_RI': dict_features[quant_feature]['RI'],
-                'candidate_feature_ids': _matched_feature_ids,
-                'entropy_score': entropy_score,
-                'cosine_score': cosine_score,
-                'pseudo_spec': _peaks,
-                'num_matched_peaks': num_matched_peaks  # should = len(_matched_features)
-            }))
+            candidates.append((index, cpd, quant_feature, best_sample, _matched_feature_ids, _peaks))
+
+    # entropy similarity of all pseudospectra of the batch together (same scores as entropy_similarity per pair)
+    entropy_scores = batch_entropy_similarity([c[5] for c in candidates], [c[1].peaks for c in candidates],
+                                              ms2_tolerance_in_da=mz_tolerance_da)
+    for (index, cpd, quant_feature, best_sample, _matched_feature_ids, _peaks), entropy_score in zip(
+            candidates, entropy_scores):
+        # cosine_similarity
+        cosine_score, num_matched_peaks = cosine_similarity(
+            _peaks, cpd.peaks,
+            mz_tolerance=mz_tolerance_da,
+        )
+        Results.append((index, {
+            'quant_feature': quant_feature,
+            'sample': best_sample,
+            'quant_feature_RI': dict_features[quant_feature]['RI'],
+            'candidate_feature_ids': _matched_feature_ids,
+            'entropy_score': entropy_score,
+            'cosine_score': cosine_score,
+            'pseudo_spec': _peaks,
+            'num_matched_peaks': num_matched_peaks  # should = len(_matched_features)
+        }))
     return Results
 
 

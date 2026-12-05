@@ -327,6 +327,28 @@ def entropy_similarity(peaks_a, peaks_b, ms2_tolerance_in_da=0.02, noise_thresho
     return entropy_similarity_prepared(s1, s2, ms2_tolerance_in_da)
 
 
+def batch_entropy_similarity(list_peaks_a, list_peaks_b, ms2_tolerance_in_da=0.02, noise_threshold=0.01):
+    """
+    entropy_similarity for pairs of spectra (list_peaks_a[i], list_peaks_b[i]), co-indexed lists of (m/z, intensity)
+    peaks. All spectra are cleaned and entropy weighted in one vectorized pass (clean_spectra and entropy_weight
+    work per spectrum, so the results are the same as entropy_similarity on each pair). Returns a list of scores.
+    """
+    from ..ms2batch.preprocess import clean_spectra, entropy_weight
+    n = len(list_peaks_a)
+    if not n:
+        return []
+    mz, intensity, offsets = clean_spectra([np.asarray(p, dtype=float) for p in list_peaks_a] +
+                                           [np.asarray(p, dtype=float) for p in list_peaks_b],
+                                           precursor_mz=None, noise_threshold=noise_threshold,
+                                           min_peak_distance=2 * ms2_tolerance_in_da)
+    weighted = entropy_weight(intensity, offsets)
+
+    def prepared(i):
+        return np.column_stack([mz[offsets[i]:offsets[i + 1]], weighted[offsets[i]:offsets[i + 1]]]).astype(float)
+
+    return [entropy_similarity_prepared(prepared(i), prepared(n + i), ms2_tolerance_in_da) for i in range(n)]
+
+
 def _cosine_prepared(s1, s2, mz_tolerance=0.01):
     """Greedy cosine on sum-normalized (k, 2) arrays, with sqrt intensity."""
     if len(s1) == 0 or len(s2) == 0:

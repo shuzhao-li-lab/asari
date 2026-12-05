@@ -1,3 +1,15 @@
+v2.1.15 -> v2.1.16
+    GC annotation faster, same results: MSP library parsing (tools.msp_parser.parse_msp_to_listdict) reads plain
+        'mz intensity' peak lines by a fast path (other formats as before), field names normalized once per key
+        (cached); HMDB library 1.32 -> 0.59 s, MassBank 139,006 spectra 8.25 -> 4.00 s, same output on 21 MSP files.
+    Entropy similarity in GC reverse search by batch (tools.ms2.batch_entropy_similarity): the spectra of all
+        candidate compounds in a worker are cleaned and entropy weighted in one vectorized pass (ms2batch.preprocess),
+        same scores as entropy_similarity per pair. With the HMDB library (25,419 compounds): SRM1958 (11 samples)
+        7.2 -> 4.4 s on 1 core, 3.7 -> 2.5 s on 10 cores; ST001800 (264 samples) 5.7 -> 3.7 s on 1 core,
+        3.3 -> 2.3 s on 10 cores; forward search 2.7 -> 1.9 s. Annotation outputs identical.
+    Removed unused functions at the end of annotate.py (annoate_by_standards, which referenced an undefined
+        match_features, get_concise_annotation, export_combined_anno_table, export_combined_anno_json).
+
 v2.1.14 -> v2.1.15
     GC reverse search faster, same results: feature tables from the GC readers (read_feature_table_has_RI,
         read_feature_table_and_kovats) are consolidated copies (with pandas 3, read_csv may keep one block per column,
