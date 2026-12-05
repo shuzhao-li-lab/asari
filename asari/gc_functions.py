@@ -348,12 +348,62 @@ def get_matched_features_per_cpd(cpd, mz_centurion_tree,
 
     return list(seen)
 
+class FeatureMatchIndex:
+    """
+    Features as arrays for matching library peaks to features (get_matched_feature_ids), in the same order as
+    get_matched_features_per_cpd on build_centurion_tree(list_features): features are sorted by 0.01 m/z bin
+    (int(100 * mz)) and then by order in list_features, so that bins q-1, q, q+1 are one contiguous range
+    in the order of iteration over the tree.
+    """
+    def __init__(self, list_features):
+        mz = np.array([f['mz'] for f in list_features], dtype=np.float64)
+        ri = np.array([np.nan if f.get('RI') is None else f['RI'] for f in list_features], dtype=np.float64)
+        bins = np.array([int(100 * f['mz']) for f in list_features], dtype=np.int64)
+        order = np.lexsort((np.arange(len(list_features)), bins))
+        self.bins, self.mz, self.ri = bins[order], mz[order], ri[order]
+        self.ids = np.array([list_features[i]['id'] for i in order], dtype=object)
+
+    def get_matched_feature_ids(self, cpd, mz_tolerance_da, ri_tolerance):
+        """
+        As get_matched_features_per_cpd: IDs of features within mz_tolerance_da of any peak of cpd
+        and within ri_tolerance of cpd.RI, unique, in order found. Features without RI do not match.
+        """
+        peak_mz = np.asarray([float(p[0]) for p in cpd.peaks], dtype=np.float64)
+        if not len(peak_mz) or not len(self.bins):
+            return []
+        q = np.array([int(x * 100) for x in peak_mz], dtype=np.int64)   # as int(peak_mz * 100)
+        lo = np.searchsorted(self.bins, q - 1, side='left')
+        hi = np.searchsorted(self.bins, q + 1, side='right')
+        n = hi - lo
+        total = int(n.sum())
+        if not total:
+            return []
+        pos = np.arange(total) + np.repeat(lo - (np.cumsum(n) - n), n)      # candidates, peak by peak
+        peak_of = np.repeat(np.arange(len(peak_mz)), n)
+        with np.errstate(invalid='ignore'):
+            keep = (np.abs(self.mz[pos] - peak_mz[peak_of]) < mz_tolerance_da) & \
+                   (np.abs(self.ri[pos] - cpd.RI) < ri_tolerance)
+        pos = pos[keep]
+        if not len(pos):
+            return []
+        _, first = np.unique(pos, return_index=True)                    # unique, in order found
+        return self.ids[pos[np.sort(first)]].tolist()
+
+
 def distill_correlated_features(matched_feature_ids, feature_dataframe, corr_cutoff):
     """Select core set of correlated features from matched_features.
     If all matched features have constant intensities across samples (impossible),
     the first matched feature is selected as the quant feature and retained as the sole candidate
     """
     X = feature_dataframe.loc[matched_feature_ids].to_numpy(copy=False) # Make to numpy to avoid coercions
+    return distill_correlated_rows(X, matched_feature_ids, corr_cutoff)
+
+
+def distill_correlated_rows(X, matched_feature_ids, corr_cutoff):
+    """
+    distill_correlated_features on X, the sample intensities of matched_feature_ids (rows, in that order),
+    e.g. rows of a numpy array of the feature table. Returns quant_feature, selected feature IDs.
+    """
     # Pearson = Sum([x-xhat]*[y-yhat])/sqrt(Sum([x-xhat]**2]) * Sum([y-yhat]**2]))
     Xm = X - X.mean(axis=1, keepdims=True) # Center by subtr the mean
     cov = Xm @ Xm.T # Dot poduct for the sum of the multiplications
@@ -455,27 +505,29 @@ def read_feature_table_has_RI(infile, data_start_col=12):
     if ri_col not in meta.columns:
         raise ValueError(f"RI column '{ri_col}' is not within the first {data_start_col} columns; check data_start_col.")
     list_features = []
-    for fid, row in meta.iterrows():
-        ri = row[ri_col]
+    col = {c: i for i, c in enumerate(meta.columns)}     # positions in itertuples rows (faster than iterrows)
+    for fid, row in zip(meta.index, meta.itertuples(index=False, name=None)):
+        ri = row[col[ri_col]]
         list_features.append({
             'id_number': fid,
             'id': fid,
-            'mz': float(row['mz']),
-            'rtime': float(row['rtime']),
-            'apex': float(row['rtime']),
-            'rtime_left_base': float(row['rtime_left_base']),
-            'rtime_right_base': float(row['rtime_right_base']),
-            'parent_masstrack_id': int(row['parent_masstrack_id']),
-            'peak_area': float(row['peak_area']),
-            'cSelectivity': float(row['cSelectivity']),
-            'goodness_fitting': float(row['goodness_fitting']),
-            'snr': float(row['snr']),
-            'detection_counts': int(row['detection_counts']),
+            'mz': float(row[col['mz']]),
+            'rtime': float(row[col['rtime']]),
+            'apex': float(row[col['rtime']]),
+            'rtime_left_base': float(row[col['rtime_left_base']]),
+            'rtime_right_base': float(row[col['rtime_right_base']]),
+            'parent_masstrack_id': int(row[col['parent_masstrack_id']]),
+            'peak_area': float(row[col['peak_area']]),
+            'cSelectivity': float(row[col['cSelectivity']]),
+            'goodness_fitting': float(row[col['goodness_fitting']]),
+            'snr': float(row[col['snr']]),
+            'detection_counts': int(row[col['detection_counts']]),
             'RI': None if pd.isna(ri) else float(ri),
         })
     list_features.sort(key=lambda x: x['peak_area'], reverse=True)
 
-    feature_dataframe = df.iloc[:, data_start_col - 1:]
+    # copy: one consolidated block (read_csv may keep one block per column; row selection is then slow)
+    feature_dataframe = df.iloc[:, data_start_col - 1:].copy()
 
     return list_features, feature_dataframe
 
@@ -509,7 +561,8 @@ def read_feature_table_and_kovats(infile, KovatsIndex_file=None, data_start_col=
     list_features = append_kovats_index(list_features, ri_model)
     list_features.sort(key=lambda x: x['peak_area'], reverse=True)
 
-    feature_dataframe = df.iloc[:, data_start_col - 1:]
+    # copy: one consolidated block (read_csv may keep one block per column; row selection is then slow)
+    feature_dataframe = df.iloc[:, data_start_col - 1:].copy()
 
     return list_features, feature_dataframe, ri_model
 
@@ -547,10 +600,12 @@ def batch_lib_reverse_search_score(
     which excludes features that do not correlated with the core set.
     cosine_score and entropy_score are calculated on each pseudospectrum.
     """
-    ctree = build_centurion_tree(list_features)
     if not hasattr(list_cpds, '__getitem__'):
         list_cpds = list(list_cpds)
-    shared = {'reverse_search': (list_cpds, dict_features, feature_dataframe, ctree,
+    # numpy arrays instead of pandas lookups per feature (same values), shared with forked workers
+    table = {'X': feature_dataframe.to_numpy(), 'row': {k: i for i, k in enumerate(feature_dataframe.index)},
+             'samples': list(feature_dataframe.columns), 'index': FeatureMatchIndex(list_features)}
+    shared = {'reverse_search': (list_cpds, dict_features, table,
                                  mz_tolerance_da, ri_tolerance, corr_cutoff)}
     job_count = len(list_cpds)
     if multicores == 1 or job_count < 2:
@@ -565,14 +620,13 @@ def batch_lib_reverse_search_score(
 def _score_reverse_search_batch(batch, shared=None):
     if shared is None:
         shared = FORK_SHARED
-    (list_cpds, dict_features, feature_dataframe, ctree,
+    (list_cpds, dict_features, table,
      mz_tolerance_da, ri_tolerance, corr_cutoff) = shared['reverse_search']
+    X, row, samples, match_index = table['X'], table['row'], table['samples'], table['index']
     Results = []
     for index in batch:
         cpd = list_cpds[index]
-        _matched_feature_ids = get_matched_features_per_cpd(
-            cpd, ctree, mz_tolerance_da, ri_tolerance
-            )
+        _matched_feature_ids = match_index.get_matched_feature_ids(cpd, mz_tolerance_da, ri_tolerance)
         if not _matched_feature_ids:
             continue
 
@@ -580,14 +634,17 @@ def _score_reverse_search_batch(batch, shared=None):
         if len(_matched_feature_ids) == 1: # Skip the correlation if 1 feat.
              quant_feature = _matched_feature_ids[0]
         else:
-            quant_feature, _matched_feature_ids = distill_correlated_features(
-                _matched_feature_ids, feature_dataframe, corr_cutoff
+            # Fortran order as feature_dataframe.loc[ids].to_numpy(): the matrix product in
+            # distill_correlated_rows can differ in the last bits by memory layout, which decides near ties
+            quant_feature, _matched_feature_ids = distill_correlated_rows(
+                np.asfortranarray(X[[row[f] for f in _matched_feature_ids]]), _matched_feature_ids, corr_cutoff
             )
 
-        # select single sample
-        best_sample = feature_dataframe.loc[quant_feature].idxmax()
+        # select single sample: first sample of max intensity of quant_feature (as idxmax)
+        best_col = int(np.argmax(X[row[quant_feature]]))
+        best_sample = samples[best_col]
         _peaks = np.array([[dict_features[feat]['mz'],
-                            feature_dataframe.loc[feat, best_sample]]
+                            X[row[feat], best_col]]
                             # dict_features[feat]['peak_area']] # if using composite peak area
                         for feat in _matched_feature_ids])
         if _peaks.any():

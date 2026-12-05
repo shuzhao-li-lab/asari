@@ -1,4 +1,15 @@
 v2.1.14 -> v2.1.15
+    GC reverse search faster, same results: feature tables from the GC readers (read_feature_table_has_RI,
+        read_feature_table_and_kovats) are consolidated copies (with pandas 3, read_csv may keep one block per column,
+        which made each row selection copy from every sample column); the reverse search uses the feature table as
+        a numpy array (distill_correlated_rows, best sample and intensities by position) and matches library peaks
+        to features by sorted arrays (FeatureMatchIndex, same IDs in the same order as get_matched_features_per_cpd);
+        read_feature_table_has_RI by itertuples. 264 GC samples (ST001800), HMDB library of 25,419 compounds:
+        26.1 -> 5.7 s on 1 core, 7.6 -> 3.3 s (CPU 47 -> 8 s) on 10 cores; 11 samples (SRM1958): 12.1 -> 7.2 s on 1 core.
+        Annotation outputs identical on SRM1958 and ST001800 with the built-in and HMDB libraries, forward and reverse.
+    PR #147 (Marios Nikolaidis): distill_correlated_features by numpy (Pearson correlation as matrix product),
+        get_matched_features_per_cpd streamlined; when all matched features have constant intensity, the first is kept.
+        The quant feature can change in near ties (differences in the last digits of correlation sums).
     Fixed TypeError "cannot unpack non-iterable float object" in GC annotation (issue #146): tools.cosine.cosine_similarity
         returned a bare 0.0 for a spectrum without intensity (or empty), now (0.0, 0) as in all other cases.
         Data dependent: since 2.1.14 (PR #145), reverse search keeps a library compound matched to a single feature,
