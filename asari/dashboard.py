@@ -67,6 +67,17 @@ def read_project(datadir, load_sample_limit=20):
         return legacy if not os.path.exists(infile) and os.path.exists(legacy) else infile
     cmap_file = _locate('cmap.pickle')
     if not os.path.exists(cmap_file):
+        group_dirs = sorted(os.path.dirname(f) for f in glob.glob(os.path.join(datadir, 'groups', 'group_*', 'cmap.pickle')))
+        if group_dirs:
+            # --process_by_groups --diagnosis: each sample group is its own experiment with its own cmap
+            raise FileNotFoundError(
+                f"{cmap_file} not found. This project was processed by sample groups (--process_by_groups); "
+                f"each group has its own composite map. Run viz on a group directory:\n    "
+                + "\n    ".join(group_dirs))
+        if project_desc.get('sample_groups'):
+            raise FileNotFoundError(
+                f"{cmap_file} not found. This project was processed by sample groups (--process_by_groups); "
+                f"run `asari process` with `--diagnosis True` to keep groups/<group>/ with data for viz.")
         raise FileNotFoundError(f"{cmap_file} not found. Run `asari process` with `--diagnosis True` to export data for viz.")
     cmap = pickle.load(open(cmap_file, 'rb'))
     table_name = project_desc.get('output_feature_table', 'Feature_table.tsv')

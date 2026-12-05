@@ -1,3 +1,19 @@
+v2.1.16 -> v2.1.17
+    viz on a project processed with --process_by_groups: a clear message to run viz on a group directory
+        (groups/group_<k>/, kept with --diagnosis True, each group has its own composite map), listing them;
+        before, the message asked for --diagnosis True, which had been used.
+    process in memory mode (database_mode memory, or auto with few samples; MSMS workflow) does not create
+        the temporary pickle/ directory, which was left empty in the project directory.
+    join --join_algorithm annotation_combine exits with status 1 when nothing is combined (sources of different
+        process runs, fewer than two GC annotations, no annotation source, unsupported workflow); also unknown
+        join_algorithm. Before, it printed an error and exited 0.
+    annotation_combine on LC: when sources are from different process runs and no process directory is given,
+        the error lists each source with its process run, and how to choose one (add the process directory).
+    annotation_combine on GC checks that the annotations come from the same process run (check_same_process_run,
+        following 'input' in project.json, annotate <- deconvolute <- process), as LC does; annotations are combined
+        by feature IDs, specific to a process run. Before, annotations of different process runs (e.g. two runs
+        on the same data) were combined without warning. Sources without project.json are not checked (warning).
+
 v2.1.15 -> v2.1.16
     GC annotation faster, same results: MSP library parsing (tools.msp_parser.parse_msp_to_listdict) reads plain
         'mz intensity' peak lines by a fast path (other formats as before), field names normalized once per key

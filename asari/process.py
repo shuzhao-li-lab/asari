@@ -342,12 +342,14 @@ def create_export_folders(parameters, time_stamp=None):
     parameters['outdir'] = os.path.join(parameters['outdir'], '_'.join([parameters['project_name'], time_stamp]))
 
     os.makedirs(parameters['outdir'])
-    # all outputs are under outdir (no export/ subdirectory since asari 2.0); pickle/ is temporary
+    # all outputs are under outdir (no export/ subdirectory since asari 2.0);
+    # pickle/ is temporary, for mass tracks on disk, not created in memory mode
     parameters['tmp_pickle_dir'] = os.path.join(parameters['outdir'], 'pickle')
-    try:
-        os.mkdir(parameters['tmp_pickle_dir'])
-    except FileExistsError:
-        print("Warning, pickle directory exists, this is normal in some circumstances")
+    if parameters.get('database_mode') != 'memory':
+        try:
+            os.mkdir(parameters['tmp_pickle_dir'])
+        except FileExistsError:
+            print("Warning, pickle directory exists, this is normal in some circumstances")
 
 
 def remove_intermediate_pickles(parameters):
@@ -379,11 +381,7 @@ def workflow_setup_MSMS(list_input_files, parameters):
     parameters['database_mode'] = 'memory'
     time_stamp = [str(x) for x in time.localtime()[1:6]]
     parameters['time_stamp'] = ':'.join(time_stamp)
-    create_export_folders(parameters, ''.join(time_stamp))
-    try:
-        os.rmdir(parameters['tmp_pickle_dir'])      # not used in MSMS workflow
-    except OSError:
-        pass
+    create_export_folders(parameters, ''.join(time_stamp))       # no pickle/ in memory mode
 
     iters = [(sid, sam['input_file'], parameters) for sid, sam in sample_registry.items()]
     results = bulk_process_files(single_sample_MS2_, iters, [job[1] for job in iters], jobs_per_worker=parameters['multicores'])

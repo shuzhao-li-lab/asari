@@ -1,6 +1,10 @@
 """Tests for LC annotation_combine helpers in asari.join."""
+import os
+import json
+import tempfile
 import unittest
-from asari.join import map_ms2_to_features, compound_keys, ms2_entry_fields
+from asari.join import (map_ms2_to_features, compound_keys, ms2_entry_fields,
+                        trace_process_dir, check_same_process_run, join_project)
 
 
 class TestLCAnnotationCombine(unittest.TestCase):
@@ -34,6 +38,42 @@ class TestLCAnnotationCombine(unittest.TestCase):
         f = ms2_entry_fields({'NAME': 'Choline; CE30; OEYIOHPDSNJKLS-UHFFFAOYSA-N', 'PRECURSORTYPE': '[M]+',
                               'INCHIKEY': 'OEYIOHPDSNJKLS-UHFFFAOYSA-N', 'precursor_mz': 104.107})
         self.assertEqual((f['name'], f['ion'], f['lib_mz']), ('Choline', '[M]+', 104.107))
+
+
+
+def _run_dir(root, name, run, input_path):
+    d = os.path.join(root, name)
+    os.makedirs(d)
+    with open(os.path.join(d, 'project.json'), 'w') as f:
+        json.dump({'run': run, 'workflow': 'GC', 'input': input_path}, f)
+    return d
+
+
+class TestSameProcessRun(unittest.TestCase):
+    """annotation_combine requires sources of one process run (feature IDs); asari 2.1.17."""
+    def test_trace_and_check(self):
+        with tempfile.TemporaryDirectory() as root:
+            p1 = _run_dir(root, 'p1', 'process', '/data/mzml')
+            p2 = _run_dir(root, 'p2', 'process', '/data/mzml')        # same data, another process run
+            rev = _run_dir(root, 'rev', 'annotate', os.path.join(p1, 'Feature_table.tsv'))
+            dec = _run_dir(root, 'dec', 'deconvolute', os.path.join(p1, 'Feature_table.tsv'))
+            fwd = _run_dir(root, 'fwd', 'annotate', os.path.join(dec, 'x_denovo_pseudospectra.json'))
+            rev2 = _run_dir(root, 'rev2', 'annotate', os.path.join(p2, 'Feature_table.tsv'))
+            self.assertEqual(trace_process_dir(fwd), p1)              # annotate <- deconvolute <- process
+            self.assertIsNone(trace_process_dir(root))                # no project.json
+            self.assertTrue(check_same_process_run([rev, fwd]))
+            self.assertFalse(check_same_process_run([rev, rev2]))
+            self.assertTrue(check_same_process_run([rev, root]))      # not traceable: not checked
+
+    def test_exit_code(self):
+        with tempfile.TemporaryDirectory() as root:
+            lst = os.path.join(root, 'list.txt')
+            with open(lst, 'w') as f:
+                f.write(root + '\n')
+            params = {'join_algorithm': 'annotation_combine', 'workflow': 'GC', 'outdir': root, 'project_name': 'x'}
+            with self.assertRaises(SystemExit) as cm:
+                join_project(lst, params)                             # no annotation files
+            self.assertEqual(cm.exception.code, 1)
 
 
 if __name__ == '__main__':

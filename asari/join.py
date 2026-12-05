@@ -802,14 +802,19 @@ def join_project(file_list_paths, parameters):
     elif algorithm == 'rtmz':
         join_tables_rtmz(file_list_paths, parameters)
     elif algorithm == 'annotation_combine':
+        # the combine functions return the output directory, or None if nothing was combined (error printed)
         if parameters['workflow'] == 'GC':
-            combine_gc_annotations(file_list_paths, parameters)
+            outdir = combine_gc_annotations(file_list_paths, parameters)
         elif parameters['workflow'] in ('LC', 'LCMSMS'):
-            combine_lc_annotations(file_list_paths, parameters)
+            outdir = combine_lc_annotations(file_list_paths, parameters)
         else:
             print(f"annotation_combine is not supported for workflow {parameters['workflow']}; GC, LC or LCMSMS.")
+            outdir = None
+        if outdir is None:
+            raise SystemExit(1)
     else:
         print(f"Unknown join_algorithm {algorithm}, must be one of {', '.join(JOIN_ALGORITHMS)}.")
+        raise SystemExit(1)
 
 
 # -----------------------------------------------------------------------------
@@ -1039,6 +1044,46 @@ def write_tsv_combined_features(combined, sources, outfile):
     with open(outfile, 'w') as O:
         O.write(s)
 
+def trace_process_dir(d, max_steps=5):
+    """
+    The process directory that a result directory comes from, by following 'input' in project.json
+    (annotate <- deconvolute <- process). Returns None if not traceable (no project.json, or input not found).
+    """
+    for _ in range(max_steps):
+        desc = _read_project_json(d)
+        if desc is None:
+            return None
+        if desc.get('run') == 'process':
+            return d
+        p = _input_process_dir(desc)
+        if not p or not os.path.isdir(p):
+            return None
+        d = p
+    return None
+
+def check_same_process_run(dirs):
+    """
+    True if result directories (e.g. GC annotate runs) come from the same process run, by trace_process_dir.
+    Annotations are combined by feature IDs, which are specific to a process run.
+    Directories that cannot be traced (moved, or without project.json) are not checked, with a warning.
+    """
+    traced = [(d, trace_process_dir(d)) for d in dirs]
+    for d, p in traced:
+        if p is None:
+            print(f"Warning: process run of {d} not found (by project.json); not checked.")
+    runs = {}
+    for d, p in traced:
+        if p is not None:
+            runs.setdefault(os.path.realpath(p), []).append(d)
+    if len(runs) > 1:
+        print("Error: the annotations are from different process runs (feature tables). "
+              "Sources and their process runs:")
+        for d, p in traced:
+            print(f"    {d}  <-  {p}")
+        print("Annotations are combined by feature IDs of one process run; use annotations of the same process run.")
+        return False
+    return True
+
 def combine_gc_annotations(file_list_paths, parameters):
     """
     join --join_algorithm annotation_combine --workflow GC.
@@ -1047,14 +1092,18 @@ def combine_gc_annotations(file_list_paths, parameters):
     See combine_gc_empCpds for the combination rules.
 
     file_list_paths : a text file containing list of paths to annotation JSON files or directories, one per line.
+    The annotations must come from the same process run (check_same_process_run, by project.json).
+    Returns the output directory, or None if nothing was combined.
     """
     from .utils import NpEncoder
     from .gc_functions import json_pseudospectra_to_msp
 
     json_files = read_annotation_path_list(file_list_paths)
     if len(json_files) < 2:
-        print("Need at least two annotation files to combine, found %d." %len(json_files))
-        return
+        print("Error: need at least two annotation files to combine, found %d." %len(json_files))
+        return None
+    if not check_same_process_run([os.path.dirname(f) for f in json_files]):
+        return None
     time_stamp = [str(x) for x in time.localtime()[1:6]]
     handle = parameters['project_name']
     outdir = os.path.join(parameters['outdir'], '_'.join([handle, 'annotation_combine', ''.join(time_stamp)]))
@@ -1091,6 +1140,7 @@ def combine_gc_annotations(file_list_paths, parameters):
           %(sum(len(S['list_of_empCpds']) for S in sources), len(combined), multi,
             sum(1 for x in combined if x['shared_features_with'])))
     print(f"Results written to {outdir}.\n")
+    return outdir
 
 
 # -----------------------------------------------------------------------------
@@ -1196,7 +1246,13 @@ def collect_lc_sources(dirs, parameters):
     else:
         inputs = sorted(set(_input_process_dir(S['desc']) for S in candidates))
         if len(inputs) != 1:
-            print("Error: no process directory given, and the sources have different inputs: " + ', '.join(inputs))
+            print("Error: the sources are from different process runs (feature tables), and no process directory "
+                  "is given to choose one. Sources and their process runs:")
+            for S in candidates:
+                print(f"    {S['dir']}  <-  {_input_process_dir(S['desc'])}")
+            print("Annotations are combined by feature IDs of one process run. Add the process directory to the "
+                  "input list to use it as reference (sources of other runs are left out), "
+                  "or annotate the same process run again.")
             return None, []
         ref_dir, ref_desc = inputs[0], _read_project_json(inputs[0]) or {}
         print(f"Using process directory from the input of sources: {ref_dir}")
@@ -1314,6 +1370,7 @@ def combine_lc_annotations(file_list_paths, parameters):
 
     file_list_paths : a text file listing result directories, one per line (process, deconvolute, annotate).
     Sources are identified and verified by project.json (collect_lc_sources).
+    Returns the output directory, or None if nothing was combined.
 
     Output, in <project>_annotation_combine_<time stamp>/:
     - <project>_MS2_annotation.json and .tsv, all MS/MS annotations with mapped features (viewable by `asari viz`);
@@ -1325,7 +1382,7 @@ def combine_lc_annotations(file_list_paths, parameters):
     dirs = read_dir_path_list(file_list_paths)
     reference, sources = collect_lc_sources(dirs, parameters)
     if reference is None:
-        return
+        return None
     mode = reference['desc'].get('mode') or parameters['mode']
     ppm = parameters['mz_tolerance_ppm']
     inchikey_block = parameters.get('combine_inchikey_block', 1)
@@ -1367,8 +1424,8 @@ def combine_lc_annotations(file_list_paths, parameters):
     if len(empCpd_sources) > 1:
         print(f"Warning: multiple preannotation sources; using {empCpd_sources[0]['file']}.")
     if not ms1_sources and not ms2_sources:
-        print("No annotation source to combine.")
-        return
+        print("Error: no annotation source to combine.")
+        return None
 
     # MS1: direct matches from all sources, ids prefixed by source
     direct, dict_lib_entries = {}, {}
@@ -1546,3 +1603,4 @@ def combine_lc_annotations(file_list_paths, parameters):
           f"{n_both} with a compound supported by multiple sources.")
     print(f"{len(list_ms2_records)} MS/MS annotations, {sum(1 for r in list_ms2_records if r['feature'])} mapped to features.")
     print(f"Results written to {outdir}.\n")
+    return outdir
