@@ -32,6 +32,89 @@ def _library_entry(identifier, ri, peaks):
 
 
 class TestReverseSearchOrder(unittest.TestCase):
+    def test_two_correlated_features_keep_both(self):
+        feature_dataframe = pd.DataFrame(
+            [[10, 10, 12, 12], [20, 20, 24, 24]],
+            index=['F0', 'F1'],
+        )
+
+        quant_feature, selected = gc_functions.distill_correlated_features(
+            ['F1', 'F0'], feature_dataframe, corr_cutoff=0.6,
+        )
+
+        self.assertEqual(quant_feature, 'F1')
+        self.assertEqual(selected, ['F1', 'F0'])
+
+    def test_three_correlated_features_keep_all(self):
+        feature_dataframe = pd.DataFrame(
+            [[10, 10, 12, 12], [20, 20, 24, 24], [30, 30, 36, 36]],
+            index=['F0', 'F1', 'F2'],
+        )
+
+        quant_feature, selected = gc_functions.distill_correlated_features(
+            ['F2', 'F0', 'F1'], feature_dataframe, corr_cutoff=0.6,
+        )
+
+        self.assertEqual(quant_feature, 'F2')
+        self.assertEqual(selected, ['F2', 'F0', 'F1'])
+
+    def test_four_features_keep_only_correlated_pair(self):
+        feature_dataframe = pd.DataFrame(
+            [
+                [10, 10, 12, 12],
+                [10, 12, 10, 12],
+                [20, 20, 24, 24],
+                [10, 12, 12, 10],
+            ],
+            index=['F0', 'F1', 'F2', 'F3'],
+        )
+
+        quant_feature, selected = gc_functions.distill_correlated_features(
+            ['F1', 'F2', 'F3', 'F0'], feature_dataframe, corr_cutoff=0.6,
+        )
+
+        self.assertEqual(quant_feature, 'F2')
+        self.assertEqual(selected, ['F2', 'F0'])
+
+    def test_nocorr_profiles_keep_quant_feature(self):
+        feature_dataframe = pd.DataFrame(
+            [[10.0, 14.0, 11.0], [1, 0.8, 0.8]],
+            index=['F0', 'F1'],
+        )
+
+        quant_feature, selected = gc_functions.distill_correlated_features(
+            ['F1', 'F0'], feature_dataframe, corr_cutoff=0.6,
+        )
+
+        self.assertEqual(quant_feature, 'F1')
+        self.assertEqual(selected, [quant_feature])
+
+    def test_some_constant_profiles_keep_quant_feature(self):
+        df = pd.DataFrame(
+            [[10.0, 10.0, 10.0], [20.0, 20.0, 20.0], [10.0, 11.0, 13.0]],
+            index=['F0', 'F1', "F2"],
+        )
+
+        quant_feature, selected = gc_functions.distill_correlated_features(
+            ['F1', 'F0', "F2"], df, corr_cutoff=0.6,
+        )
+
+        self.assertEqual(quant_feature, 'F2')
+        self.assertEqual(selected, [quant_feature])
+
+    def test_all_constant_profiles_keep_first_feature(self):
+        feature_dataframe = pd.DataFrame(
+            [[10.0, 10.0, 10.0], [20.0, 20.0, 20.0]],
+            index=['F0', 'F1'],
+        )
+
+        quant_feature, selected = gc_functions.distill_correlated_features(
+            ['F1', 'F0'], feature_dataframe, corr_cutoff=0.6,
+        )
+
+        self.assertEqual(quant_feature, 'F1')
+        self.assertEqual(selected, [quant_feature])
+
     def test_gcms_reverse_forwards_multicores(self):
         annotation = GCMS_Annotation.__new__(GCMS_Annotation)
         annotation.parameters = {'multicores': 7}
