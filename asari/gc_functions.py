@@ -77,7 +77,8 @@ def load_gcms_dbfile(infile):
     if infile.endswith('.msp') or infile.endswith('.MSP'):
         return msp_standarize(parse_msp_to_listdict(infile), MSP_dict)
     elif infile.endswith('.json') or infile.endswith('.JSON'):
-        return json.load(open(infile))
+        with open(infile) as F:
+            return json.load(F)
     else:
         print("Databse only supports MSP or JSON formats.")
         return None

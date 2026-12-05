@@ -250,7 +250,8 @@ def process_by_groups(EE, parameters, user_reference=None):
     with open(os.path.join(outdir, 'project.json'), 'w', encoding='utf-8') as f:
         import json_tricks
         f.write(json_tricks.dumps(desc, indent=2))
-    n_main = sum(1 for _ in open(main_table)) - 1
+    with open(main_table) as F:
+        n_main = sum(1 for _ in F) - 1
     print(f"\nFeature table of group 1 and {len(joined)} joined group(s): {n_main} features, written to {main_table}.")
     not_joined = [r['group'] for r in others if r not in joined]
     if not_joined:
@@ -604,5 +605,6 @@ def get_mz_list(infile):
     -------
     A list of m/z values.
     """
-    lines = open(infile).read().splitlines()[1:]
+    with open(infile) as F:
+        lines = F.read().splitlines()[1:]
     return [float(x.split('\t')[0].split(",")[0]) for x in lines]

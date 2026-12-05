@@ -1,3 +1,11 @@
+v2.1.17 -> v2.1.18
+    Tested with Python 3.14, numpy 2.5, pandas 3.1, scipy 1.18, pymzml 2.7: same results as Python 3.13 with numpy 1.26
+        (all annotations identical; snr differs by 1 in 3 of 74,000 features, NMF deconvolution in the last digits).
+    Files are closed after reading (with open), no ResourceWarning: JSON, pickle and table readers in annotate, dashboard,
+        gc_functions, join, process and tools; the pymzml reader of the mzML fallback (mzml_reader.read_mzml_spectra).
+    join composite_table_merge: failed_features.log has plain numbers, not np.float64(x) as printed by numpy 2.
+    test_mzml_reader: millisecond scan time falls back to pymzml, which raises (pymzml < 2.7) or converts it (2.7).
+
 v2.1.16 -> v2.1.17
     viz on a project processed with --process_by_groups: a clear message to run viz on a group directory
         (groups/group_<k>/, kept with --diagnosis True, each group has its own composite map), listing them;

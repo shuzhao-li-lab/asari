@@ -160,9 +160,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     # load MS2 database
-    entropy_search = pickle.load(open(args.db_pickle, 'rb'))
+    with open(args.db_pickle, 'rb') as F:
+        entropy_search = pickle.load(F)
     # load MS2 spectra
-    dict_ms2_spectra = json.load(open(args.ms2_json))
+    with open(args.ms2_json) as F:
+        dict_ms2_spectra = json.load(F)
     print(f"Loaded {len(dict_ms2_spectra)} MS2 spectra for searching.")
 
     # clean MS2 spectra
@@ -172,6 +174,7 @@ if __name__ == "__main__":
     results = search_ms1matchedms2_spectra(cleaned_spectra, entropy_search, param)
 
     # save results
-    json.dump(results, open(args.output_json, 'w'), indent=2)
+    with open(args.output_json, 'w') as F:
+        json.dump(results, F, indent=2)
 
     print(f"Total {len(results)} MS2 spectra matched to database entries.")

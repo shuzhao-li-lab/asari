@@ -8,7 +8,9 @@ def get_featureList(infile, start_row=1, mz_col=0, rt_col=1, sep='\t'):
     """
     FL = []
     ii = 0
-    for line in open(infile).read().splitlines()[start_row:]:
+    with open(infile) as F:
+        lines = F.read().splitlines()
+    for line in lines[start_row:]:
         ii += 1
         a = line.split(sep)
         FL.append(

@@ -121,7 +121,9 @@ class TestMzMLReader(unittest.TestCase):
         return make_mzml(os.path.join(self.tmp.name, name), spectra, **kw)
 
     def assert_same_as_pymzml(self, f, fast=True):
-        expected = collect(pymzml.run.Reader(f))
+        reader = pymzml.run.Reader(f)
+        expected = collect(reader)
+        reader.close()
         if fast:
             self.assertEqual(collect(MzMLReader(f)), expected)
         self.assertEqual(read_mzml_spectra(f, collect), expected)
@@ -169,11 +171,15 @@ class TestMzMLReader(unittest.TestCase):
         f = self._file('numpress.mzML', [{'compression': 'numpress'}])
         with self.assertRaises(UnsupportedMzML):
             collect(MzMLReader(f))
-        f = self._file('millisecond.mzML', [{'unit': 'millisecond'}])
+        f = self._file('millisecond.mzML', [{'unit': 'millisecond', 'rt': 90000.0}])
         with self.assertRaises(UnsupportedMzML):
             collect(MzMLReader(f))
-        with self.assertRaises(Exception):          # pymzml raises on this unit, as before
-            read_mzml_spectra(f, collect)
+        # falls back to pymzml: pymzml < 2.7 raises on this unit, 2.7 converts it
+        try:
+            spectra, _ = read_mzml_spectra(f, collect)
+        except Exception:
+            return
+        self.assertAlmostEqual(spectra[0][1], 1.5)
 
     def test_extraction_functions(self):
         spectra = [{'n': 200} for _ in range(30)] + [{'ms_level': 2, 'precursor': 500.0}]

@@ -402,7 +402,8 @@ class LCMS_Annotation:
             _default_database_ = 'v3_authlib2024_hilicpos.json'
             _database_file = self.parameters.get('db') or str(
                 pkg_resources.files(db).joinpath(_default_database_))
-            list_lib_entries = json.load(open(_database_file))
+            with open(_database_file) as F:
+                list_lib_entries = json.load(F)
             print(f"Read {len(list_lib_entries)} compounds from {_database_file}.")
 
         else:

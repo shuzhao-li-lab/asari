@@ -85,7 +85,8 @@ def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='st
     max_scan_number = 10000         # mock number
     paths = verify_path_list(file_list_paths)
     for path in paths:
-        header = open(path).readline().rstrip('\n').split('\t')
+        with open(path) as F:
+            header = F.readline().rstrip('\n').split('\t')
         if 'RI' in header:
             raise ValueError(f"{path} has an RI column (GC-MS with --kovats), not supported by composite_table_merge. "
                              "GC-MS tables with RI can be joined by --join_algorithm rtmz.")
@@ -352,7 +353,9 @@ def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='st
         json.dump(parameters, f, ensure_ascii=False, indent=2)
 
     with open(os.path.join(outdir, 'failed_features.log'), 'w') as O:
-        O.write('\n'.join([str(f) for f in empty_features]))
+        # plain Python numbers, as numpy 2 prints np.float64(x) for numpy scalars
+        O.write('\n'.join([str({k: v.item() if isinstance(v, np.generic) else v for k, v in f.items()})
+                            for f in empty_features]))
     if skipped:
         print(f"\n{len(skipped)} table(s) left out of the join for failed RT alignment, see skipped_tables.tsv; "
               "they can be joined by brute force with --join_algorithm rtmz.")
@@ -388,7 +391,9 @@ def extract_sample_data_dict(filepath, data_start_col=11):
     return data in str, as conversion is only needed occassionally.
     """
     d = {}
-    for row in open(filepath).readlines():
+    with open(filepath) as F:
+        rows = F.readlines()
+    for row in rows:
         a = row.rstrip().split('\t')
         d[a[0]] = a[data_start_col: ]
     return d
@@ -565,7 +570,9 @@ def verify_path_list(file_list_paths, filename_contains='Feature_table.tsv'):
     (or export/full_Feature_table.tsv, as in projects before asari 2.0).
     """
     new = []
-    for line in open(file_list_paths).read().splitlines():
+    with open(file_list_paths) as F:
+        lines = F.read().splitlines()
+    for line in lines:
         line = line.strip()
         if line:
             if filename_contains in line:
@@ -594,7 +601,8 @@ def read_table_to_json(feature_table_file):
 
     list_mass_tracks: [{ 'id_number': ii,  'mz': xic[0], ...]
     """
-    num_samples, L = read_features_from_asari_table(open(feature_table_file).read())
+    with open(feature_table_file) as F:
+        num_samples, L = read_features_from_asari_table(F.read())
     mass_tracks = {f['parent_masstrack_id']: f['mz'] for f in L}
     list_mass_tracks = [{'id_number': int(k), 'mz': v} for k,v in mass_tracks.items()]
     return {
@@ -828,7 +836,9 @@ def read_annotation_path_list(file_list_paths, pattern='Annotated_pseudospectra_
     """
     import glob
     paths = []
-    for line in open(file_list_paths).read().splitlines():
+    with open(file_list_paths) as F:
+        lines = F.read().splitlines()
+    for line in lines:
         line = line.strip().strip('",')
         if not line or line in ('[', ']'):
             continue
@@ -855,7 +865,8 @@ def load_gc_annotation_source(json_file, source_index):
     Load an annotation JSON (from GC annotate) and its companion tsv files in the same directory
     (empCpds_<handle>.tsv, Features_<handle>.tsv), used for library and feature details.
     """
-    data = json.load(open(json_file))
+    with open(json_file) as F:
+        data = json.load(F)
     handle = os.path.basename(json_file).replace('Annotated_pseudospectra_', '').replace('.json', '')
     indir = os.path.dirname(json_file)
     return {
@@ -1167,7 +1178,9 @@ def read_dir_path_list(file_list_paths):
     Returns list of directories, in input order, without duplicates.
     """
     dirs = []
-    for line in open(file_list_paths).read().splitlines():
+    with open(file_list_paths) as F:
+        lines = F.read().splitlines()
+    for line in lines:
         line = line.strip().strip('",')
         if not line or line in ('[', ']') or line.startswith('#'):
             continue

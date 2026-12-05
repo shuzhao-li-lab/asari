@@ -794,7 +794,8 @@ def match_ms2files_to_features(ms1_fulltable, list_ms2_files,
                                rt_tol=30, ppm_tol=5, output_json="matched_ms2_spectra.json"
                                ):
     """Match MS2 spectra from multiple files to MS1 features, by rtime and precursor m/z."""
-    LCMS_features = read_features_from_asari_table(open(ms1_fulltable).read())[1]
+    with open(ms1_fulltable) as F:
+        LCMS_features = read_features_from_asari_table(F.read())[1]
     # MS2 record is updated per file, to save memory
     master_dict = {}
     for ms2_file in list_ms2_files:

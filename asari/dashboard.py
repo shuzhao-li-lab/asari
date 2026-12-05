@@ -60,7 +60,8 @@ def read_project(datadir, load_sample_limit=20):
     which are used if present.
     """
     datadir = os.path.abspath(datadir)
-    project_desc = json.load(open(os.path.join(datadir, 'project.json')))
+    with open(os.path.join(datadir, 'project.json')) as F:
+        project_desc = json.load(F)
     def _locate(filename, legacy_filename=None):
         infile = os.path.join(datadir, filename)
         legacy = os.path.join(datadir, 'export', legacy_filename or filename)
@@ -79,7 +80,8 @@ def read_project(datadir, load_sample_limit=20):
                 f"{cmap_file} not found. This project was processed by sample groups (--process_by_groups); "
                 f"run `asari process` with `--diagnosis True` to keep groups/<group>/ with data for viz.")
         raise FileNotFoundError(f"{cmap_file} not found. Run `asari process` with `--diagnosis True` to export data for viz.")
-    cmap = pickle.load(open(cmap_file, 'rb'))
+    with open(cmap_file, 'rb') as F:
+        cmap = pickle.load(F)
     table_name = project_desc.get('output_feature_table', 'Feature_table.tsv')
     table_file = _locate(table_name, 'full_' + table_name)
     if not os.path.exists(table_file):
@@ -544,7 +546,8 @@ def read_project_desc(datadir):
     infile = os.path.join(os.path.abspath(datadir), 'project.json')
     if not os.path.exists(infile):
         raise FileNotFoundError(f"{infile} not found. Input to viz should be an asari project directory.")
-    return json.load(open(infile))
+    with open(infile) as F:
+        return json.load(F)
 
 
 def _float_or_none(x):
@@ -630,7 +633,8 @@ def read_annotation_project(datadir):
         raise FileNotFoundError(f"No annotated spectra ({', '.join(ANNOTATION_FILE_PATTERNS)}) found in {datadir}.")
     if len(files) > 1:
         print(f"Multiple annotation files found, using {files[0]}.")
-    data = json.load(open(files[0]))
+    with open(files[0]) as F:
+        data = json.load(F)
     if isinstance(data, list):
         data = {'list_of_features': data}
     entries = data.get('list_of_empCpds') or data.get('list_of_features') or []

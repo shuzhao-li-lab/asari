@@ -51,7 +51,8 @@ def _read_asari_ftables_(infile, make_feature_id=False):
     return two dictionaries, {key: [formula_mass, mz, rtime]}, and {key: line}. Make key if needed.
     """
     key_dict, data_dict = {}, {}
-    lines = open(infile).read().splitlines()
+    with open(infile) as F:
+        lines = F.read().splitlines()
     data_dict['header'] = lines[0]
     for line in lines[1:]:
         a = line.split('\t')

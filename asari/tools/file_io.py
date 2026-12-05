@@ -65,7 +65,8 @@ def read_table_to_json(file, sep='\t'):
     Input is treated as str as types are not detected.
     """
     list_dicts = []
-    lines = open(file).readlines()
+    with open(file) as F:
+        lines = F.readlines()
     header = lines[0].rstrip().split(sep)
     num_fields = len(header)
     for line in lines[1:]:

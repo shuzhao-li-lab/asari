@@ -258,4 +258,8 @@ def read_mzml_spectra(infile, collect):
     try:
         return collect(MzMLReader(infile))
     except UnsupportedMzML:
-        return collect(pymzml.run.Reader(infile))
+        reader = pymzml.run.Reader(infile)
+        try:
+            return collect(reader)
+        finally:
+            reader.close()
