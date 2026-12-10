@@ -1,3 +1,11 @@
+v2.1.18 -> v2.1.19
+    CLI fixes. --ppm sets mz_tolerance_ppm; before, it was stored as an unused 'ppm' and the default 5 ppm was used.
+        --ppm takes decimals (e.g. 2.5). On MT02 (8 samples): --ppm 3 gives 8,328 features, --ppm 5 the same table as default.
+    --max_retention_shift is read as a number; before, it was a string and asari stopped with TypeError
+        ('>' not supported between instances of 'str' and 'int'). Help corrected: the limit is in scans, not seconds.
+    viz uses --vizualization_max_samples (samples loaded in the dashboard); before, it was always 20.
+    test/test_cli_params.py.
+
 v2.1.17 -> v2.1.18
     Tested with Python 3.14, numpy 2.5, pandas 3.1, scipy 1.18, pymzml 2.7: same results as Python 3.13 with numpy 1.26
         (all annotations identical; snr differs by 1 in 3 of 74,000 features, NMF deconvolution in the last digits).

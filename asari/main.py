@@ -124,7 +124,7 @@ def viz(parameters, args):
             project_desc, meta, records = read_annotation_project(datadir)
             annotation_dashboard(project_desc, meta, records)
             return
-        project_desc, cmap, Ftable = read_project(datadir)
+        project_desc, cmap, Ftable = read_project(datadir, load_sample_limit=parameters['vizualization_max_samples'])
         dashboard(project_desc, cmap, Ftable)
     except ImportError:
         print("Error loading Dashboard, likely missing libraries.")
@@ -214,8 +214,8 @@ def update_params_from_CLI(parameters, args, debug_print=False):
     # set the ppm
     if args.ppm:
         assert args.ppm > 0, "PPM must be greater than 0."
-        parameters['ppm'] = args.ppm
-        debug_print(to_print=f"Setting ppm to {parameters['ppm']}")
+        parameters['mz_tolerance_ppm'] = args.ppm
+        debug_print(to_print=f"Setting mz_tolerance_ppm to {parameters['mz_tolerance_ppm']}")
     else:
         debug_print(to_print=f"Using default ppm {parameters['mz_tolerance_ppm']}")
 
@@ -492,8 +492,8 @@ def build_parser():
             help="one of the subcommands: " + ", ".join(SUBCOMMANDS))
     parser.add_argument('-m', '--mode', type=str,
             help='mode of ionization, pos or neg')
-    parser.add_argument('--ppm', type=int,
-            help='mass precision in ppm (part per million), same as mz_tolerance_ppm')
+    parser.add_argument('--ppm', type=float,
+            help='mass precision in ppm (part per million), sets mz_tolerance_ppm (default 5)')
     parser.add_argument('-i', '--input', type=str,
             help='input directory of mzML files to process, or a single file to peek')
     parser.add_argument('-o', '--output', type=str,
@@ -532,8 +532,8 @@ def build_parser():
             help='determines how intermediates are stored, can be "ondisk" or "memory"')
     parser.add_argument('--wlen', type=int,
             help='determines the number of rt points used when calculating peak prominence')
-    parser.add_argument('--max_retention_shift', default=None,
-            help='alignment is attempted only using peak pairs differing by this value in seconds or fewer')
+    parser.add_argument('--max_retention_shift', type=float, default=None,
+            help='RT alignment uses only landmark peak pairs differing by fewer scans than this (default: no limit)')
     parser.add_argument('--num_lowess_iterations', type=int,
             help='number of lowess iterations attempted during alignment')
     parser.add_argument('--autoheight',
