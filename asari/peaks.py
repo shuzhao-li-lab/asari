@@ -317,7 +317,7 @@ def audit_mass_track(list_intensity,
         greater than the initial min_prominence_threshold.
     list_intensity : list[np.integer]
         list of intensity values after being cleaned up here
-        (also subtracted by baseline).
+        (also subtracted by baseline; values below baseline are set to 0).
 
     Note
     ----
@@ -366,7 +366,8 @@ def audit_mass_track(list_intensity,
     elif 100 * noise_level > max_intensity or max_intensity < 10 * min_peak_height:
         list_intensity = smooth_moving_average(list_intensity, size=min_fwhm + 2)
 
-    list_intensity = list_intensity - _baseline_
+    # values below baseline (and negative values after detrend) are set to 0, not to reach peak shape evaluation
+    list_intensity = np.maximum(list_intensity - _baseline_, 0)
     # adapt min_peak_height per ROI
     min_peak_height = max(min_peak_height, max_intensity * min_peak_ratio) - _baseline_
 

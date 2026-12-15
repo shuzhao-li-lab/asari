@@ -538,13 +538,13 @@ def build_parser():
             help='number of lowess iterations attempted during alignment')
     parser.add_argument('--autoheight',
             help='automatic determining min peak height')
-    parser.add_argument('--min_peak_height', type=int,
+    parser.add_argument('--min_peak_height', type=float,
             help='minimum height for peaks')
-    parser.add_argument('--min_prominence_threshold', type=int,
+    parser.add_argument('--min_prominence_threshold', type=float,
             help='minimum prominence threshold for peak detection')
-    parser.add_argument('--cal_min_peak_height', type=int,
+    parser.add_argument('--cal_min_peak_height', type=float,
             help='peaks with an intensity below this value are not used for rt calibration')
-    parser.add_argument('--min_intensity_threshold', type=int,
+    parser.add_argument('--min_intensity_threshold', type=float,
             help='signal below this value is removed before peak picking')
     parser.add_argument('--peak_area', type=str,
             help='peak area calculation, sum, auc or gauss for area under the curve')

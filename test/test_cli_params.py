@@ -37,6 +37,15 @@ class TestCLIParams(unittest.TestCase):
     def test_vizualization_max_samples(self):
         self.assertEqual(_parameters(['--vizualization_max_samples', '5'])['vizualization_max_samples'], 5)
 
+    def test_intensity_thresholds_float(self):
+        # decimals and scientific notation, e.g. 1e5 (asari 2.1.20)
+        p = _parameters(['--min_peak_height', '1e5', '--min_prominence_threshold', '2.5e4',
+                         '--cal_min_peak_height', '5e5', '--min_intensity_threshold', '1500.5'])
+        self.assertEqual(p['min_peak_height'], 1e5)
+        self.assertEqual(p['min_prominence_threshold'], 2.5e4)
+        self.assertEqual(p['cal_min_peak_height'], 5e5)
+        self.assertEqual(p['min_intensity_threshold'], 1500.5)
+
 
 if __name__ == '__main__':
     unittest.main()

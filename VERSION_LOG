@@ -1,3 +1,15 @@
+v2.1.19 -> v2.1.20
+    Peak detection: cleaned mass track intensities are not negative (peaks.audit_mass_track). Subtracting the baseline
+        (mean of the bottom quartile) made values below it negative, and detrending of high-median tracks gave large negative
+        values (down to -7e6); these reached find_peaks and peak shape evaluation (Gaussian fit with --peak_shape_method fit).
+        Values below baseline are now set to 0. Before, 31% (MT02), 54% (BM21V8) and 63% (SRM1958 GC) of candidate peaks
+        had negative values in their ROI. Results change little: features 8,231 -> 8,227 (MT02), 20,352 -> 20,342 (BM21V8),
+        39,360 -> 39,228 (SRM1958); sample intensities identical for > 99.7% of matched features; goodness_fitting changed
+        for 0.7-2.6% of features; composite peak_area (sum over the peak, without negative values at the edges) slightly higher,
+        median 0.04-0.13% for changed features. test_peak_shape.TestAuditMassTrack.
+    CLI: --min_peak_height, --min_prominence_threshold, --cal_min_peak_height and --min_intensity_threshold take decimals
+        and scientific notation (e.g. 1e5; type float, was int). --min_peak_height 1e5 gives the same table as the default.
+
 v2.1.18 -> v2.1.19
     CLI fixes. --ppm sets mz_tolerance_ppm; before, it was stored as an unused 'ppm' and the default 5 ppm was used.
         --ppm takes decimals (e.g. 2.5). On MT02 (8 samples): --ppm 3 gives 8,328 features, --ppm 5 the same table as default.

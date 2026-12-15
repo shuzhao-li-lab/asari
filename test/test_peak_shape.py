@@ -4,7 +4,7 @@ Peak shape evaluation (asari 2.1.10): gaussian_shape_grid (default, closed form)
 import unittest
 import numpy as np
 
-from asari.peaks import (gaussian_shape_grid, evaluate_peak_shapes, evaluate_gaussian_peak_on_intensity_list,
+from asari.peaks import (audit_mass_track, gaussian_shape_grid, evaluate_peak_shapes, evaluate_gaussian_peak_on_intensity_list,
                          gaussian_function__, detect_evaluate_peaks_on_roi)
 
 
@@ -52,6 +52,24 @@ class TestPeakShape(unittest.TestCase):
             peaks = detect_evaluate_peaks_on_roi(*args, shape_method=method)
             self.assertEqual([p['apex'] for p in peaks], [120, 142])
             self.assertTrue(all(p['goodness_fitting'] > 0.99 for p in peaks))
+
+
+
+class TestAuditMassTrack(unittest.TestCase):
+    """Cleaned intensities are not negative after baseline subtraction (asari 2.1.20)."""
+    def test_nonnegative(self):
+        rng = np.random.default_rng(3)
+        x = np.arange(600)
+        tracks = [
+            rng.poisson(800, 600).astype(float),                                      # noisy baseline
+            np.where(rng.random(600) < 0.4, 0, rng.poisson(5000, 600)).astype(float), # baseline with zeros
+            2e6 + 5e3 * x + 1e7 * np.exp(-((x - 300) / 8) ** 2),                     # high median, detrended
+            3e9 * np.exp(-((x - 200) / 6) ** 2) + rng.poisson(2e6, 600),               # rescaled
+        ]
+        for y in tracks:
+            baseline, noise, scaling, min_height, cleaned = audit_mass_track(y, 3, 1000, 10000, 0.001)
+            self.assertGreaterEqual(cleaned.min(), 0)
+            self.assertEqual(len(cleaned), len(y))
 
 
 if __name__ == '__main__':
