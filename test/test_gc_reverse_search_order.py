@@ -45,6 +45,28 @@ class TestReverseSearchOrder(unittest.TestCase):
         self.assertEqual(quant_feature, 'F1')
         self.assertEqual(selected, ['F1', 'F0'])
 
+    def test_quant_ion_base(self):
+        # F0-F2 correlated (cor picks F0); F3 highest intensity (base) but not correlated to the others
+        feature_dataframe = pd.DataFrame(
+            [[10, 12, 14, 16, 18], [20, 24, 28, 32, 36], [30, 37, 41, 49, 53], [500, 100, 900, 200, 800]],
+            index=['F0', 'F1', 'F2', 'F3'],
+        )
+        ids = ['F0', 'F1', 'F2', 'F3']
+        self.assertEqual(gc_functions.distill_correlated_features(ids, feature_dataframe, corr_cutoff=0.6),
+                         ('F0', ['F0', 'F1', 'F2']))
+        # base by sample intensity sums, or by given intensities (e.g. peak_area)
+        self.assertEqual(gc_functions.distill_correlated_features(
+            ids, feature_dataframe, corr_cutoff=0.6, quant_ion='base'), ('F3', ['F3']))
+        self.assertEqual(gc_functions.distill_correlated_features(
+            ids, feature_dataframe, corr_cutoff=0.6, quant_ion='base', intensities=[1, 9, 2, 3]),
+            ('F1', ['F0', 'F1', 'F2']))
+        # constant base peak is kept as the sole feature
+        flat = pd.DataFrame([[50, 50, 50, 50], [1, 2, 3, 4]], index=['A', 'B'])
+        self.assertEqual(gc_functions.distill_correlated_features(
+            ['A', 'B'], flat, 0.6, quant_ion='base'), ('A', ['A']))
+        with self.assertRaises(ValueError):
+            gc_functions.distill_correlated_features(ids, feature_dataframe, 0.6, quant_ion='max')
+
     def test_three_correlated_features_keep_all(self):
         feature_dataframe = pd.DataFrame(
             [[10, 10, 12, 12], [20, 20, 24, 24], [30, 30, 36, 36]],

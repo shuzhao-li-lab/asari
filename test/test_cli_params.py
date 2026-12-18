@@ -46,6 +46,12 @@ class TestCLIParams(unittest.TestCase):
         self.assertEqual(p['cal_min_peak_height'], 5e5)
         self.assertEqual(p['min_intensity_threshold'], 1500.5)
 
+    def test_quant_ion(self):
+        self.assertEqual(_parameters([])['quant_ion'], 'cor')
+        self.assertEqual(_parameters(['--quant_ion', 'base'])['quant_ion'], 'base')
+        with self.assertRaises(SystemExit):
+            _parameters(['--quant_ion', 'max'])
+
 
 if __name__ == '__main__':
     unittest.main()

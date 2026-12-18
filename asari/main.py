@@ -366,7 +366,7 @@ def update_params_from_CLI(parameters, args, debug_print=False):
         parameters['lc_rt_tolerance'] = args.lc_rt_tolerance
         debug_print(to_print=f"Setting lc_rt_tolerance to {parameters['lc_rt_tolerance']}")
 
-    for key in ('search_algorithm', 'score_algorithm', 'deconvolution_algorithm'):
+    for key in ('search_algorithm', 'score_algorithm', 'deconvolution_algorithm', 'quant_ion'):
         value = getattr(args, key)
         if value:
             parameters[key] = value
@@ -523,6 +523,10 @@ def build_parser():
     parser.add_argument('--deconvolution_algorithm', type=str,
                 choices=['hcl', 'adap', 'nmf'],
                 help=f"deconvolution algorithm for deconvolute and forward annotate (default: {PARAMETERS['deconvolution_algorithm']})")
+    parser.add_argument('--quant_ion', type=str,
+                choices=['cor', 'base'],
+                help=f"quant ion of a GC pseudospectrum in reverse search annotate: cor, the feature most correlated "
+                     f"to the others; base, the feature of highest intensity (peak_area) (default: {PARAMETERS['quant_ion']})")
 
     parser.add_argument('--files', type=str,
             help='text file listing input mzML file paths, one per line; alternative to --input directory')

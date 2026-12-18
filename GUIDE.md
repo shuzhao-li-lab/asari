@@ -137,6 +137,7 @@ High-resolution forward search uses batch entropy open search (`asari.ms2batch`)
 Notes:
 - `--db` takes MSP or JSON. Common MSP field-name variants are recognized; RI is read from `RI`, `Retention_index`, `Kovats` etc., or from `RETENTIONTIME` as in some GC libraries. Library entries without RI are not used. Without `--db`, the built-in `asari/db/gcms_corelib_20260930.msp` is used. A small low-resolution test library is at `asari/db/lowres_test_gcms.msp`.
 - Search parameters (`ms2_tolerance_in_da`, `ri_tolerance`, `score_cutoff_cosine`, `score_cutoff_entropy`, `corr_cutoff`) can be set in a parameter file (`-p`); `--score_cutoff_cosine` also on command line.
+- Quant ion in reverse search (`--quant_ion`): `cor` (default), the matched feature most correlated to the others across samples; or `base`, the base peak, i.e. the matched feature of highest intensity (peak_area), which is more stable across experiments and datasets. Features correlated to the quant ion above `corr_cutoff` form the pseudospectrum.
 - Annotation outputs: `empCpds_<project>.tsv` (one row per annotated compound), `Features_<project>.tsv` (one row per annotated feature), `Annotated_pseudospectra_<project>.json` and `.msp`. PDF mirror plots under `mirrorplots/` are optional (`--mirror_plot T`); interactive mirror plots are in the dashboard (`asari viz -i <annotation directory>`).
 
 ## LC-MS/MS and MS/MS

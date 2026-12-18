@@ -1,3 +1,11 @@
+v2.1.20 -> v2.1.21
+    GC annotate, reverse search: --quant_ion cor|base (parameter quant_ion) selects the quant ion of a pseudospectrum.
+        cor (default, unchanged): the matched feature of highest sum of correlations to the others across samples;
+        base: the base peak, the matched feature of highest composite peak_area, more stable across experiments and datasets
+        (as the base feature in deconvolution and forward search). Features correlated to the quant ion above corr_cutoff
+        form the pseudospectrum in both. SRM1958 GC with default library: cor 176, base 180 empCpds, 156 compounds in both,
+        55 of them with the same quant ion. test_gc_reverse_search_order.test_quant_ion_base, test_cli_params.test_quant_ion.
+
 v2.1.19 -> v2.1.20
     Peak detection: cleaned mass track intensities are not negative (peaks.audit_mass_track). Subtracting the baseline
         (mean of the bottom quartile) made values below it negative, and detrending of high-median tracks gave large negative

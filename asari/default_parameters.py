@@ -74,7 +74,8 @@ PARAMETERS = {
     'ri_tolerance': 30,                  # retention index tolerance in matching features
     'score_cutoff_cosine': 0.4,          # cutoff for cosine similarity score for MS2 matching
     'score_cutoff_entropy': 0.4,         # cutoff for entropy similarity score for MS2 matching
-    'corr_cutoff': 0.6,                  # cutoff for correlation between feature intensity to base peak intensity across samples
+    'corr_cutoff': 0.6,                  # cutoff for correlation between feature intensity to quant ion intensity across samples
+    'quant_ion': 'cor',                  # GC reverse search quant ion: 'cor', feature most correlated to the others; 'base', highest peak_area
     'max_ri_delta': 100,                 # maximal retention index delta between candidate annotations
     'do_mirror_plot': False,             # whether to export PDF mirror plots for GC annotation results (CLI --mirror_plot); viz shows interactive ones
     'max_core_features': 20000,          # to limit the number of features to annotate, as low-intensity features are of less interest

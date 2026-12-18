@@ -865,6 +865,7 @@ class GCMS_Annotation:
                 score_cutoff_cosine=parameters['score_cutoff_cosine'],
                 score_cutoff_entropy=parameters['score_cutoff_entropy'],
                 corr_cutoff=parameters['corr_cutoff'],
+                quant_ion=parameters.get('quant_ion', 'cor'),
             )
             self.export(list_empCpds, feature_anno_list, dict_features,
                         algorithm='asari-gc-reverse')
@@ -932,9 +933,11 @@ class GCMS_Annotation:
         score_cutoff_cosine=0.5,
         score_cutoff_entropy=0.4,
         corr_cutoff=0.6,
+        quant_ion='cor',
         ):
         """
-        Reverse search starting with HRMS database using def batch_lib_reverse_search_score
+        Reverse search starting with HRMS database using def batch_lib_reverse_search_score.
+        quant_ion : 'cor' (feature most correlated to the others) or 'base' (feature of highest peak_area).
 
         returns list_empCpds, feature_anno_list
         """
@@ -942,7 +945,7 @@ class GCMS_Annotation:
             list_lib_entries, list_features, dict_features, feature_dataframe,
             mz_tolerance_da=ms2_tolerance_in_da, ri_tolerance=ri_tolerance,
             cosine_penalty=cosine_penalty, corr_cutoff=corr_cutoff,
-            multicores=self.parameters.get('multicores', 1),
+            multicores=self.parameters.get('multicores', 1), quant_ion=quant_ion,
         )
         return curate_batch_lib_reverse_search_result(
             matched_results,

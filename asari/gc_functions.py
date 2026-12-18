@@ -391,19 +391,26 @@ class FeatureMatchIndex:
         return self.ids[pos[np.sort(first)]].tolist()
 
 
-def distill_correlated_features(matched_feature_ids, feature_dataframe, corr_cutoff):
+def distill_correlated_features(matched_feature_ids, feature_dataframe, corr_cutoff,
+                                quant_ion='cor', intensities=None):
     """Select core set of correlated features from matched_features.
     If all matched features have constant intensities across samples (impossible),
     the first matched feature is selected as the quant feature and retained as the sole candidate
     """
     X = feature_dataframe.loc[matched_feature_ids].to_numpy(copy=False) # Make to numpy to avoid coercions
-    return distill_correlated_rows(X, matched_feature_ids, corr_cutoff)
+    return distill_correlated_rows(X, matched_feature_ids, corr_cutoff, quant_ion, intensities)
 
 
-def distill_correlated_rows(X, matched_feature_ids, corr_cutoff):
+def distill_correlated_rows(X, matched_feature_ids, corr_cutoff, quant_ion='cor', intensities=None):
     """
     distill_correlated_features on X, the sample intensities of matched_feature_ids (rows, in that order),
     e.g. rows of a numpy array of the feature table. Returns quant_feature, selected feature IDs.
+
+    quant_ion : how the quant feature is selected,
+        'cor' - the feature of highest sum of correlations to the others (default);
+        'base' - the base peak, i.e. the feature of highest intensity (intensities, e.g. composite peak_area,
+        in the order of matched_feature_ids; sample intensity sums of X if None).
+    Selected features are those correlated to the quant feature above corr_cutoff (the quant feature included).
     """
     # Pearson = Sum([x-xhat]*[y-yhat])/sqrt(Sum([x-xhat]**2]) * Sum([y-yhat]**2]))
     Xm = X - X.mean(axis=1, keepdims=True) # Center by subtr the mean
@@ -413,10 +420,15 @@ def distill_correlated_rows(X, matched_feature_ids, corr_cutoff):
     corr_mtx = np.full_like(cov, np.nan, dtype=np.float64)
     np.divide(cov, den, out=corr_mtx, where=(den != 0))
     corr_mtx = np.nan_to_num(corr_mtx, nan=0.0)
-    quant_feature_idx = np.argmax(np.sum(corr_mtx, axis=1))
+    if quant_ion == 'base':
+        quant_feature_idx = int(np.argmax(X.sum(axis=1) if intensities is None else intensities))
+        corr_mtx[quant_feature_idx, quant_feature_idx] = 1.0   # base peak kept, even if constant across samples
+    elif quant_ion == 'cor':
+        quant_feature_idx = np.argmax(np.sum(corr_mtx, axis=1))
+    else:
+        raise ValueError(f"quant_ion must be 'cor' or 'base', not {quant_ion!r}")
     quant_feature = matched_feature_ids[quant_feature_idx]
     quant_correlations_np = corr_mtx[quant_feature_idx]
-    quant_correlations_np > corr_cutoff
     selected = [matched_feature_ids[i] for i in np.argwhere(quant_correlations_np > corr_cutoff).flatten()]
     # The or statement allows us to return a non empty list in case of constant features
     return quant_feature, selected or [quant_feature]
@@ -594,20 +606,25 @@ def batch_lib_reverse_search_score(
     cosine_penalty=1,   # not used
     corr_cutoff=0.6,
     multicores=1,
+    quant_ion='cor',
     ):
     """Match compound library of spectra to features from an experiment,
     using a reverse search algorithm.
     The featuers within mz and RI window are grouped as a pseudospectrum,
-    which excludes features that do not correlated with the core set.
+    which excludes features that do not correlated with the quant feature (quant ion).
+    quant_ion : 'cor', the feature of highest sum of correlations to the others (default),
+        or 'base', the feature of highest composite peak_area (base peak) (see distill_correlated_rows).
     cosine_score and entropy_score are calculated on each pseudospectrum.
     """
+    if quant_ion not in ('cor', 'base'):
+        raise ValueError(f"quant_ion must be 'cor' or 'base', not {quant_ion!r}")
     if not hasattr(list_cpds, '__getitem__'):
         list_cpds = list(list_cpds)
     # numpy arrays instead of pandas lookups per feature (same values), shared with forked workers
     table = {'X': feature_dataframe.to_numpy(), 'row': {k: i for i, k in enumerate(feature_dataframe.index)},
              'samples': list(feature_dataframe.columns), 'index': FeatureMatchIndex(list_features)}
     shared = {'reverse_search': (list_cpds, dict_features, table,
-                                 mz_tolerance_da, ri_tolerance, corr_cutoff)}
+                                 mz_tolerance_da, ri_tolerance, corr_cutoff, quant_ion)}
     job_count = len(list_cpds)
     if multicores == 1 or job_count < 2:
         scored = _score_reverse_search_batch(range(job_count), shared)
@@ -622,7 +639,7 @@ def _score_reverse_search_batch(batch, shared=None):
     if shared is None:
         shared = FORK_SHARED
     (list_cpds, dict_features, table,
-     mz_tolerance_da, ri_tolerance, corr_cutoff) = shared['reverse_search']
+     mz_tolerance_da, ri_tolerance, corr_cutoff, quant_ion) = shared['reverse_search']
     X, row, samples, match_index = table['X'], table['row'], table['samples'], table['index']
     Results, candidates = [], []
     for index in batch:
@@ -638,7 +655,9 @@ def _score_reverse_search_batch(batch, shared=None):
             # Fortran order as feature_dataframe.loc[ids].to_numpy(): the matrix product in
             # distill_correlated_rows can differ in the last bits by memory layout, which decides near ties
             quant_feature, _matched_feature_ids = distill_correlated_rows(
-                np.asfortranarray(X[[row[f] for f in _matched_feature_ids]]), _matched_feature_ids, corr_cutoff
+                np.asfortranarray(X[[row[f] for f in _matched_feature_ids]]), _matched_feature_ids, corr_cutoff,
+                quant_ion=quant_ion,
+                intensities=[dict_features[f]['peak_area'] for f in _matched_feature_ids] if quant_ion == 'base' else None,
             )
 
         # select single sample: first sample of max intensity of quant_feature (as idxmax)
@@ -682,7 +701,8 @@ def curate_batch_lib_reverse_search_result(
     ):
     """Filter and organize results for export.
 
-    determine quant_ion: using the feature of highest sum(correlations to others) in all matched features.
+    quant_ion is the quant feature from batch_lib_reverse_search_score: by default ('cor') the feature of
+    highest sum(correlations to others) in all matched features; or ('base') the feature of highest peak_area.
 
     matched_results : a list of dicts of matched lib_entry and pseudo_spec, from batch_lib_reverse_search_score.
     feature_dataframe : dataframe from feature table, indexed on feaature IDs, sample intensity starts in first col.
