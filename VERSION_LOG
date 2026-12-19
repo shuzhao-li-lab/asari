@@ -1,3 +1,10 @@
+v2.1.21 -> v2.1.22
+    Feature tables exclude features detected in 0 samples (detection_counts 0, no sample value > 1), as in asari 1.x;
+        the filter was lost when export was reduced to the full feature table in 2.0. Applies to process (Feature_table.tsv)
+        and join (composite_table_merge and rtmz; join_rtmz_record.tsv lists the kept features). Removed: 22 of 8,227 features
+        (MT02), 887 of 20,342 (BM21V8), 40 of 39,228 (SRM1958 GC); other rows identical, feature IDs unchanged.
+        test_join_rtmz.
+
 v2.1.20 -> v2.1.21
     GC annotate, reverse search: --quant_ion cor|base (parameter quant_ion) selects the quant ion of a pseudospectrum.
         cor (default, unchanged): the matched feature of highest sum of correlations to the others across samples;

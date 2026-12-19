@@ -392,7 +392,7 @@ class ext_Experiment:
 
         Outputs
         -------
-        Full feature table under `outdir`. 
+        Full feature table under `outdir`. Features detected in 0 samples (detection_counts) are excluded.
         """
         if self.parameters['drop_unaligned_samples']:
             good_samples = [sample.name for sample in self.all_samples if sample.is_rt_aligned]
@@ -408,7 +408,11 @@ class ext_Experiment:
 
         use_cols = [ 'id_number', 'mz', 'rtime', 'rtime_left_base', 'rtime_right_base', 'parent_masstrack_id',
                     'peak_area', 'cSelectivity', 'goodness_fitting', 'snr', 'detection_counts' ] + good_samples
-        _FeatureTable = self.CMAP.FeatureTable[use_cols].copy()
+        # features detected in no sample (e.g. composite peak without sample peak above 1) are excluded
+        detected = self.CMAP.FeatureTable['detection_counts'] > 0
+        if (~detected).sum():
+            print("Excluded %d features detected in 0 samples." %(~detected).sum())
+        _FeatureTable = self.CMAP.FeatureTable.loc[detected, use_cols].copy()
         # sample intensities as integers, to save disk space in .tsv
         _FeatureTable[good_samples] = _FeatureTable[good_samples].fillna(0).round().astype(np.int64)
         _FeatureTable['mz'] = _FeatureTable['mz'].round(4)

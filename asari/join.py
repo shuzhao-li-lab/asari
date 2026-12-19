@@ -365,7 +365,8 @@ def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='st
 def join_result_to_feature_table(join_result_file, outfile):
     """
     Convert asari_join_result.tsv of composite_table_merge to the asari Feature_table.tsv format:
-    id -> id_number; peak_area as the sum of sample values (in place of height); detection_counts recounted.
+    id -> id_number; peak_area as the sum of sample values (in place of height); detection_counts recounted,
+    features detected in 0 samples excluded.
     """
     df = pd.read_csv(join_result_file, sep='\t')
     samples = list(df.columns[11:])
@@ -373,7 +374,7 @@ def join_result_to_feature_table(join_result_file, outfile):
     df = df.rename(columns={'id': 'id_number'})
     df['peak_area'] = df[samples].sum(axis=1)
     df['detection_counts'] = (df[samples] > 1).sum(axis=1)
-    df = df[FEATURE_META_COLUMNS + samples]
+    df = df.loc[df['detection_counts'] > 0, FEATURE_META_COLUMNS + samples]     # not detected in any sample: excluded
     df.to_csv(outfile, sep='\t', index=False)
     return df
 
@@ -770,10 +771,12 @@ def join_tables_rtmz(file_list_paths, parameters):
     out[sample_cols] = out[sample_cols].fillna(0).round().astype(np.int64)
     out['peak_area'] = out[sample_cols].sum(axis=1)
     out['detection_counts'] = (out[sample_cols] > 1).sum(axis=1)
-    out = out[FEATURE_META_COLUMNS + (['RI'] if use_ri else []) + sample_cols]
+    out = out.loc[out['detection_counts'] > 0,                  # not detected in any sample: excluded
+                  FEATURE_META_COLUMNS + (['RI'] if use_ri else []) + sample_cols]
     outfile = os.path.join(outdir, 'Feature_table.tsv')
     out.to_csv(outfile, sep='\t', index=False)
-    pd.DataFrame(records, columns=['id_number'] + [t['path'] for t in tables]).to_csv(
+    kept_ids = set(out['id_number'])
+    pd.DataFrame([r for r in records if r[0] in kept_ids], columns=['id_number'] + [t['path'] for t in tables]).to_csv(
         os.path.join(outdir, 'join_rtmz_record.tsv'), sep='\t', index=False)
     desc = dict(parameters, run='join', join_algorithm='rtmz', join_tables=[t['path'] for t in tables],
                 rt_matched_by=rt_label)
