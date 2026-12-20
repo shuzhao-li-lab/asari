@@ -11,6 +11,14 @@
 # only ionization mode (default pos) and ppm of mz_tolerance (defulat 5) may need attention,
 # but they should be given via commandline arguments.
 #
+DEFAULT_MODE = 'pos'
+
+
+def ionization_mode(mode):
+    """Ionization mode used in processing: 'pos' or 'neg' as given, else (None, not given by user) DEFAULT_MODE."""
+    return mode if mode in ('pos', 'neg') else DEFAULT_MODE
+
+
 PARAMETERS = {
     'project_name': 'asari_project',
     'workflow': 'LC',                   # 'LC', 'GC', 'DIMS', ...
@@ -26,7 +34,8 @@ PARAMETERS = {
     'multicores': 0,                    # number of CPU cores in parallel processing; 0 for all cores
 
     # mass parameters
-    'mode': 'pos',                      # ionization mode
+    'mode': None,                       # ionization mode, 'pos' or 'neg'; None if not given by user (recorded so in
+                                        # project.json), processed as 'pos' (see ionization_mode)
     'mass_range': (50, 2000),
     'mz_tolerance_ppm': 5,              # ppm, high selectivity meaning no overlap neighbors to confuse;
                                         # Low selectivity regions will be still inspected to determine the true number of features

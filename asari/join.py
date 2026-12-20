@@ -30,6 +30,7 @@ from .experiment import ext_Experiment
 from .constructors import (CompositeMap, MassGrid)
 from .tools.file_io import read_features_from_asari_table
 from .utils import NpEncoder, write_readme
+from .default_parameters import ionization_mode
 
 
 def join_tables(file_list_paths, parameters, keep_order=False, on_rt_failure='stop'):
@@ -1278,14 +1279,14 @@ def collect_lc_sources(dirs, parameters):
         return None, []
     reference = {'dir': ref_dir, 'desc': ref_desc, 'feature_table': feature_table}
 
-    mode = ref_desc.get('mode') or parameters.get('mode')
+    mode = ionization_mode(ref_desc.get('mode') or parameters.get('mode'))     # None (not given) as pos
     sources, labels = [], set()
     for S in candidates:
         if not _same_dir(_input_process_dir(S['desc']), ref_dir):
             print(f"Warning: {S['dir']} is from input {S['desc'].get('input')}, not {ref_dir}; excluded.")
             continue
-        if mode and S['desc'].get('mode') and S['desc']['mode'] != mode:
-            print(f"Warning: {S['dir']} is in mode {S['desc']['mode']}, not {mode}; excluded.")
+        if ionization_mode(S['desc'].get('mode')) != mode:
+            print(f"Warning: {S['dir']} is in mode {ionization_mode(S['desc'].get('mode'))}, not {mode}; excluded.")
             continue
         label = S['desc'].get('project_name') or os.path.basename(S['dir'])
         while label in labels:
@@ -1399,7 +1400,7 @@ def combine_lc_annotations(file_list_paths, parameters):
     reference, sources = collect_lc_sources(dirs, parameters)
     if reference is None:
         return None
-    mode = reference['desc'].get('mode') or parameters['mode']
+    mode = ionization_mode(reference['desc'].get('mode') or parameters['mode'])
     ppm = parameters['mz_tolerance_ppm']
     inchikey_block = parameters.get('combine_inchikey_block', 1)
 

@@ -28,7 +28,7 @@ import importlib.resources as pkg_resources
 from pathvalidate import sanitize_filename
 
 from . import db
-from .default_parameters import (PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg)
+from .default_parameters import (PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg, ionization_mode)
 from .utils import NpEncoder, is_extended_modification, write_readme, get_number_of_workers
 from .tools.file_io import read_features_from_asari_table
 from .tools.match_features import list_match_lcms_features
@@ -443,7 +443,7 @@ class LCMS_Annotation:
         so that they are comparable to khipu results. Only singly charged M0 ions are generated.
         rtime is taken from 'rtime' if present in the entry, else None.
         """
-        if self.parameters['mode'] == 'pos':
+        if ionization_mode(self.parameters['mode']) == 'pos':
             adduct_search_patterns = adduct_search_patterns_pos
             base_ion, delta_mz = 'M+H+', PROTON
         else:
@@ -527,7 +527,7 @@ class LCMS_Annotation:
             # combine ion annotations in list_empCpds
             matched_results, self.dict_feature_empCpd = combine_preannotation(
                 matched_results, list_empCpds, self.dict_lib_entries,
-                mode=self.parameters['mode'], mz_tolerance_ppm=self.parameters['mz_tolerance_ppm'])
+                mode=ionization_mode(self.parameters['mode']), mz_tolerance_ppm=self.parameters['mz_tolerance_ppm'])
 
         self.export_feature_annotation(matched_results)
         return matched_results
@@ -643,7 +643,7 @@ class LCMS_Annotation:
             'type': 'LCMS',
             'database': getattr(self, 'database_file', ''),
             'algorithm': algorithm,
-            'mode': self.parameters['mode'],
+            'mode': ionization_mode(self.parameters['mode']),
             'mz_tolerance_ppm': self.parameters['mz_tolerance_ppm'],
             'time_stamp': ':'.join([str(x) for x in time.localtime()[1:6]]),
             'number_of_features': len(self.list_features),

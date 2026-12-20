@@ -329,6 +329,8 @@ Other subcommands write to `<project>_deconvolution_<time stamp>/`, `<project>_a
 In most cases, only `mode` and `mz_tolerance_ppm` require attention. The latter is set at 5 ppm by default. Most modern instruments are fine with 5 ppm, but one may want to change if needed.
 
 Default ionization mode is `pos`. Change to `neg` if needed, by specifying `--mode neg` in command line.
+If the mode is not given (by `--mode` or in a parameter file), `project.json` records `"mode": null` and the data are processed as `pos`.
+`annotate` and `deconvolute` take the mode from the `project.json` of their input (the result directory of `process` or `deconvolute`, or a file in it), so `--mode` is needed there only for tables not produced by asari, or to override it; `null` there is treated as `pos`.
 
 Users can supply a custom parameter file `xyz.yaml`, via `--parameters xyz.yaml` in command line.
 A template YAML file can be found at `test/parameters.yaml`. All parameters and defaults are in `asari/default_parameters.py`.

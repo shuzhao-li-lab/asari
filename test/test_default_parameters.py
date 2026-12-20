@@ -1,6 +1,6 @@
 import unittest
 
-from asari.default_parameters import PARAMETERS
+from asari.default_parameters import PARAMETERS, ionization_mode
 
 class TestDefaultParameters(unittest.TestCase):
 
@@ -22,7 +22,9 @@ class TestDefaultParameters(unittest.TestCase):
         self.assertEqual(PARAMETERS['multicores'], 0)
 
     def test_mode(self):
-        self.assertEqual(PARAMETERS['mode'], 'pos')
+        # None (not given by user) is recorded as null and processed as pos
+        self.assertIsNone(PARAMETERS['mode'])
+        self.assertEqual(ionization_mode(PARAMETERS['mode']), 'pos')
 
     def test_mass_range(self):
         self.assertEqual(PARAMETERS['mass_range'], (50, 2000))

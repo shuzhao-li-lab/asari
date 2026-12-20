@@ -10,7 +10,7 @@ import yaml
 
 from . import __version__
 from .process import (process_project, read_project_dir, read_project_file) # get_mz_list, process_xics, create_export_folders
-from .default_parameters import PARAMETERS
+from .default_parameters import PARAMETERS, ionization_mode
 
 from .utils import build_boolean_dict, get_number_of_workers
 from khipu.parameters import normalize_workflow as normalize_khipu_workflow
@@ -209,7 +209,7 @@ def update_params_from_CLI(parameters, args, debug_print=False):
         parameters['mode'] = args.mode
         debug_print(to_print=f"Setting mode to {parameters['mode']}")
     else:
-        debug_print(to_print=f"Using default mode {parameters['mode']}")
+        debug_print(to_print=f"Mode from parameter file or default: {parameters['mode']} (None is processed as pos)")
 
     # set the ppm
     if args.ppm:
@@ -472,6 +472,64 @@ def update_params_from_CLI(parameters, args, debug_print=False):
         debug_print(to_print=f"Setting run to {parameters['run']}")
 
 
+def input_project_json(infile):
+    """
+    project.json of the asari run that produced infile: infile is a result directory, or a file in one
+    (e.g. Feature_table.tsv, ms2_spectra.json, pseudospectra JSON; export/full_Feature_table.tsv of asari 1.x).
+    Returns (path, dict), or (None, None) if not found or not readable.
+    """
+    if not infile:
+        return None, None
+    infile = os.path.abspath(infile.rstrip('/'))
+    d = infile if os.path.isdir(infile) else os.path.dirname(infile)
+    for candidate in (d, os.path.dirname(d) if os.path.basename(d) == 'export' else None):
+        f = os.path.join(candidate, 'project.json') if candidate else None
+        if f and os.path.isfile(f):
+            try:
+                with open(f, encoding='utf-8') as F:
+                    desc = json.load(F)
+            except (OSError, ValueError):
+                continue
+            if isinstance(desc, dict):
+                return f, desc
+    return None, None
+
+
+def resolve_mode_from_input(parameters, args):
+    """
+    Ionization mode. If not given by the user (--mode or mode in the parameter file -p), parameters['mode'] stays None,
+    is recorded as null in project.json, and is processed as 'pos' (default_parameters.ionization_mode).
+    `annotate` and `deconvolute` take a user given mode from the project.json of their input, or of the --preannotation
+    run; a mode not given there (null) is treated the same. These steps can run on tables not from asari.
+    """
+    if parameters['mode'] not in (None, 'pos', 'neg'):
+        sys.exit(f"Error: ionization mode must be pos or neg, not {parameters['mode']!r}.")
+    if parameters.get('run') not in ('process', 'annotate', 'deconvolute'):
+        return
+    if parameters['mode'] is None and parameters['run'] in ('annotate', 'deconvolute'):
+        found = None
+        candidates = [args.input] + ([parameters.get('preannotation')] if parameters['run'] == 'annotate' else [])
+        for infile in candidates:
+            f, desc = input_project_json(infile)
+            if desc and desc.get('mode') in ('pos', 'neg'):
+                parameters['mode'] = desc['mode']
+                print(f"Ionization mode {desc['mode']}, from {f} (--mode to change).\n")
+                return
+            found = found or f
+        print(f"Ionization mode not specified{' in ' + found if found else ''}; processed as {ionization_mode(None)} "
+              "(--mode to change).\n")
+    elif parameters['mode'] is None:
+        print(f"Ionization mode not specified; processed as {ionization_mode(None)} (--mode neg for negative mode data).\n")
+    elif parameters['run'] in ('annotate', 'deconvolute'):
+        for infile in [args.input] + ([parameters.get('preannotation')] if parameters['run'] == 'annotate' else []):
+            f, desc = input_project_json(infile)
+            recorded = ionization_mode(desc.get('mode')) if desc and 'mode' in desc else None
+            if recorded and recorded != parameters['mode']:
+                print(f"Warning: using ionization mode {parameters['mode']} as given, "
+                      f"but the input was processed in mode {recorded} ({f}).\n")
+                break
+
+
 def initialize_parameters(parameters, args):
     """Add version and time stamp to parameters."""
     parameters['asari_version'] = __version__
@@ -491,7 +549,8 @@ def build_parser():
     parser.add_argument('run', metavar='subcommand', type=str,
             help="one of the subcommands: " + ", ".join(SUBCOMMANDS))
     parser.add_argument('-m', '--mode', type=str,
-            help='mode of ionization, pos or neg')
+            help='mode of ionization, pos or neg; if not given, recorded as null in project.json and processed '
+                 'as pos; annotate and deconvolute take it from the project.json of their input')
     parser.add_argument('--ppm', type=float,
             help='mass precision in ppm (part per million), sets mz_tolerance_ppm (default 5)')
     parser.add_argument('-i', '--input', type=str,
@@ -699,6 +758,8 @@ def main():
     # update peak detection parameters
     # min_peak_height, min_prominence_threshold, cal_min_peak_height, min_intensity_threshold
     update_peak_detection_params(parameters, args)
+    # ionization mode: None if not given; annotate, deconvolute take it from the input's asari run
+    resolve_mode_from_input(parameters, args)
     run_asari(parameters, args)
 
 

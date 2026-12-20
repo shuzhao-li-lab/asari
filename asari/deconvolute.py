@@ -14,7 +14,8 @@ from .utils import NpEncoder, write_readme
 from .tools.file_io import read_features_from_asari_table
 from .gc_deconvolution import *
 from .default_parameters import (
-        PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg, isotope_search_patterns, extended_adducts
+        PROTON, adduct_search_patterns_pos, adduct_search_patterns_neg, isotope_search_patterns, extended_adducts,
+        ionization_mode
 )
 
 
@@ -141,7 +142,7 @@ def khipu_deconvolute_featuretable(infile, parameters, json_output_file):
     -------
     list of empCpds.
     """
-    mode = parameters['mode']
+    mode = ionization_mode(parameters['mode'])
     if mode == 'pos':
         adduct_search_patterns = adduct_search_patterns_pos
         singleton_ion, delta_mz = 'M+H+', PROTON

@@ -21,6 +21,7 @@ from .experiment import ext_Experiment
 from .chromatograms import extract_massTracks_, extract_ms2_spectra_, sparse_track_max
 from .utils import bulk_process_files
 from .samples import encode_sparse_mass_tracks
+from .default_parameters import ionization_mode
 
 GROUPED_WORKFLOWS = ('LC', 'GC', 'LCMSMS')
 
@@ -476,7 +477,7 @@ def single_sample_EICs_(job):
         new = {
             'sample_id': sample_id,
             'input_file': infile,
-            'ion_mode': parameters['mode'],
+            'ion_mode': ionization_mode(parameters['mode']),
             'list_mass_tracks': []
             }
         xdict = extract_massTracks_(infile,

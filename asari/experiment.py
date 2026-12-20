@@ -13,6 +13,7 @@ from functools import partial
 from .constructors import CompositeMap, _cluster_track_ms2_worker
 from .utils import NpEncoder, bulk_process, write_readme
 from .tools.ms2 import json_ms2_to_msp, group_ms2_by_precursor
+from .default_parameters import ionization_mode
 
 if not sys.warnoptions:
     import warnings
@@ -51,7 +52,7 @@ class ext_Experiment:
 
         self.parameters = parameters
         self.output_dir = parameters['outdir']
-        self.mode = parameters['mode']
+        self.mode = ionization_mode(parameters['mode'])
         self.mz_tolerance_ppm = self.parameters['mz_tolerance_ppm']
         self.check_isotope_ratio = self.parameters['check_isotope_ratio']
         self.database_mode = parameters['database_mode']
