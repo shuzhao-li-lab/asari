@@ -1509,6 +1509,14 @@ class CompositeMap:
         But the redundant numbers should be handled by rt_lowess_calibration, in which .frac is
         more important for stability.
         """
+        if len(self._mz_landmarks_) < 4:
+            print(
+                "Warning: Insufficient mass landmarks "
+                "for retention time calibration."
+            )
+            self.reference_sample.rt_landmarks = []
+            return []
+      
         selectivities = calculate_selectivity(self.MassGrid['mz'][self._mz_landmarks_], self.experiment.parameters['mz_tolerance_ppm'])
         good_reference_landmark_peaks = []
         ref_list_mass_tracks = self.reference_sample.list_mass_tracks
