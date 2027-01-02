@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 import pymzml
 
+from .file_io import drop_peak_height_columns
+
 try:
     from matplotlib import pyplot as plt
 except ImportError:
@@ -216,7 +218,7 @@ def pca_ftable(tsv_path):
     import numpy as np
 
     # Load the feature table
-    ftable = pd.read_csv(tsv_path, sep='\t')
+    ftable = drop_peak_height_columns(pd.read_csv(tsv_path, sep='\t'))
     pca = PCA(n_components=2)
     results = pca.fit_transform(StandardScaler().fit_transform(ftable.iloc[:, 11:].T))
     for i, (x, y) in enumerate(results):
@@ -228,7 +230,7 @@ def pca_ftable(tsv_path):
 
 def plot_correlations(feature_table_path):
     """Plot correlations between peak area and sample intensity statistics."""
-    ft = pd.read_csv(feature_table_path, sep='\t')
+    ft = drop_peak_height_columns(pd.read_csv(feature_table_path, sep='\t'))
     ft["sum_intensity_max"] = np.log2(ft.iloc[:, 11:]+1).max(axis=1)
     ft["sum_intensity_mean"] = np.log2(ft.iloc[:, 11:]+1).mean(axis=1)
     ft["sum_intensity_median"] = np.log2(ft.iloc[:, 11:]+1).median(axis=1)

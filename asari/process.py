@@ -18,7 +18,7 @@ from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
 from .mass_functions import all_mass_paired_mapping
 from .experiment import ext_Experiment
-from .chromatograms import extract_massTracks_, extract_ms2_spectra_, sparse_track_max
+from .chromatograms import extract_massTracks_, extract_ms2_spectra_, get_track_min_timepoints, sparse_track_max
 from .utils import bulk_process_files
 from .samples import encode_sparse_mass_tracks
 from .default_parameters import ionization_mode
@@ -460,7 +460,7 @@ def single_sample_EICs_(job):
     ----------
     job : tuple
         (sample_id, input mzML file, output pickle file, parameters), from make_iter_parameters.
-        Uses parameters mode, mz_tolerance_ppm, min_intensity_threshold, min_timepoints,
+        Uses parameters mode, mz_tolerance_ppm, min_intensity_threshold, min_timepoints (half of it here),
         min_peak_height and database_mode.
 
     Returns
@@ -483,7 +483,7 @@ def single_sample_EICs_(job):
         xdict = extract_massTracks_(infile,
                     mz_tolerance_ppm=parameters['mz_tolerance_ppm'],
                     min_intensity=parameters['min_intensity_threshold'],
-                    min_timepoints=parameters['min_timepoints'],
+                    min_timepoints=get_track_min_timepoints(parameters['min_timepoints']),
                     min_peak_height=parameters['min_peak_height'],
                     sparse=True)        # tracks as (scan indices, values), no dense arrays
         # only audit composite mass tracks that are used for elution peak detection, not here

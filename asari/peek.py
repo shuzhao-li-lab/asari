@@ -18,7 +18,7 @@ import numpy as np
 from mass2chem.search import find_mzdiff_pairs_from_masstracks
 
 from . import db
-from .chromatograms import extract_massTracks_
+from .chromatograms import extract_massTracks_, get_track_min_timepoints
 from .mass_functions import flatten_tuplelist
 from .utils import bulk_process
 
@@ -170,7 +170,7 @@ def get_file_masstrack_stats(infile, parameters, return_sample=False, return_plo
     """
     mz_tolerance_ppm = parameters['mz_tolerance_ppm']
     min_intensity = parameters['min_intensity_threshold']
-    min_timepoints = parameters['min_timepoints']
+    min_timepoints = get_track_min_timepoints(parameters['min_timepoints'])
     min_peak_height = parameters['min_peak_height']
 
     new = {'sample_id': infile, 'input_file': infile, 'ion_mode': '',}

@@ -52,6 +52,7 @@ PARAMETERS = {
     'gaussian_shape': 0.5,              # min cutoff of goodness of fitting to Gauss model
     'peak_shape_method': 'grid',        # goodness of fitting to Gauss model: 'grid' (fast, closed form) or 'fit' (least squares)
     'peak_area': 'sum',                 # `sum` for simple sum, `auc` for area under the curve, `gauss` for gaussian
+    'peak_height': False,               # also report peak height (apex intensity per sample), as extra columns <sample>_peak_height
 
     # autoheight parameters
     'min_min_peak_height': 10,           # in autoheight mode, this sets a lower bound on the minimum peak height it can return
@@ -223,7 +224,9 @@ All workflows (LC, GC, LCMSMS, DIMS):
     Feature_table.tsv           features x samples; columns id_number, mz, rtime,
                                 rtime_left_base, rtime_right_base, parent_masstrack_id,
                                 peak_area, cSelectivity, goodness_fitting, snr,
-                                detection_counts, then one column per sample
+                                detection_counts, then one column per sample;
+                                with --peak_height T, followed by one column of peak
+                                height per sample, <sample>_peak_height
     tic_clustering.tsv          sample groups by total ion chromatogram (shape and level),
                                 e.g. to flag blank controls
     project.json                parameters, samples and processing record

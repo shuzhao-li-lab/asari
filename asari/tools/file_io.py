@@ -1,5 +1,16 @@
 """I/O and formatting functions."""
 
+PEAK_HEIGHT_SUFFIX = '_peak_height'     # extra columns of a feature table, sample name + suffix (--peak_height T)
+
+def get_peak_height_columns(columns):
+    """Peak height columns in a feature table: named <sample>_peak_height, where <sample> is also a column."""
+    names = set(columns)
+    return [c for c in columns if str(c).endswith(PEAK_HEIGHT_SUFFIX) and c[:-len(PEAK_HEIGHT_SUFFIX)] in names]
+
+def drop_peak_height_columns(df):
+    """Feature table (DataFrame) without peak height columns, for code that reads all columns after features as samples."""
+    return df.drop(columns=get_peak_height_columns(df.columns))
+
 def read_features_from_asari_table(text_table,
                         id_col=0, mz_col=1, rtime_col=2,
                         left_base=3,
@@ -14,7 +25,7 @@ def read_features_from_asari_table(text_table,
     featureLines = text_table.splitlines()
     header = featureLines[0].split(delimiter)
     num_features = len(featureLines)-1
-    num_samples = len(header) - 11    # samples start at col 11 in asari output
+    num_samples = len(header) - 11 - len(get_peak_height_columns(header))    # samples start at col 11 in asari output
     # sanity check
     print("table header looks like: \n  ", header[:20])
     print("Read %d feature lines" %num_features)

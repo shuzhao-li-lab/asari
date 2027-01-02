@@ -1,3 +1,14 @@
+v2.1.22 -> v2.1.23.dev0 (development copy, not released)
+    Mass track extraction per sample requires half of min_timepoints (3 by default; was min_timepoints, 6), via
+        chromatograms.get_track_min_timepoints. Narrow peaks with data points split over 0.001 m/z bins had no mass track,
+        thus 0 in the feature table while above min_peak_height. Elution peak detection is not changed. Feature tables
+        differ from 2.1.22 (more features, fewer zeros).
+    New option --peak_height T (parameter peak_height, default False): peak height per sample, the intensity at the apex scan within
+        the RT range of the feature on the sample's mass track, in extra columns <sample>_peak_height after all sample columns.
+        Areas and other columns are not changed; without the option the feature table is the same as before.
+        Readers of feature tables (annotate, deconvolute, join, viz, tools) leave these columns out of the samples.
+        CompositeMap.extract_peak_height_sparse, tools.file_io.drop_peak_height_columns; test_peak_height.
+
 v2.1.21 -> v2.1.22
     Ionization mode: if not given by the user (--mode, or mode in a parameter file -p), it is recorded as null in
         project.json (default parameter mode: None) and processed as pos (default_parameters.ionization_mode), with a message.

@@ -76,6 +76,16 @@ def _acquisition_timestamp(exp):
         return None
 
 
+def get_track_min_timepoints(min_timepoints):
+    """
+    Minimal data points for mass track extraction in a sample: half of min_timepoints in main parameters,
+    the same number as min_fwhm in elution peak detection (peaks.stats_detect_elution_peaks).
+    Points of a narrow peak can be split over 0.001 m/z bins, which are counted separately in extraction.
+    The peak width is enforced later, in elution peak detection on composite mass tracks.
+    """
+    return max(1, round(0.5 * min_timepoints))
+
+
 def extract_massTracks_(infile,
                         mz_tolerance_ppm=5, min_intensity=100, min_timepoints=5,
                         min_peak_height=1000, sparse=False):

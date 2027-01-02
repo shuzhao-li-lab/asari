@@ -28,7 +28,7 @@ from .mass_functions import (flatten_tuplelist,
                              check_close_mzs)
 from .experiment import ext_Experiment
 from .constructors import (CompositeMap, MassGrid)
-from .tools.file_io import read_features_from_asari_table
+from .tools.file_io import read_features_from_asari_table, drop_peak_height_columns, get_peak_height_columns
 from .utils import NpEncoder, write_readme
 from .default_parameters import ionization_mode
 
@@ -369,7 +369,7 @@ def join_result_to_feature_table(join_result_file, outfile):
     id -> id_number; peak_area as the sum of sample values (in place of height); detection_counts recounted,
     features detected in 0 samples excluded.
     """
-    df = pd.read_csv(join_result_file, sep='\t')
+    df = drop_peak_height_columns(pd.read_csv(join_result_file, sep='\t'))
     samples = list(df.columns[11:])
     df[samples] = df[samples].fillna(0).round().astype(np.int64)
     df = df.rename(columns={'id': 'id_number'})
@@ -390,14 +390,17 @@ def join_split_features(list_str_intensities):
 def extract_sample_data_dict(filepath, data_start_col=11):
     """
     filepath : Table in Asari format, which has no empty field.
-    return data in str, as conversion is only needed occassionally.
+    return data in str, as conversion is only needed occassionally. Peak height columns are left out.
     """
     d = {}
     with open(filepath) as F:
         rows = F.readlines()
+    header = rows[0].rstrip().split('\t') if rows else []
+    heights = set(get_peak_height_columns(header))
+    keep = [ii for ii in range(data_start_col, len(header)) if header[ii] not in heights]
     for row in rows:
         a = row.rstrip().split('\t')
-        d[a[0]] = a[data_start_col: ]
+        d[a[0]] = [a[ii] for ii in keep] if heights else a[data_start_col: ]
     return d
 
 
@@ -629,7 +632,7 @@ FEATURE_META_COLUMNS = ['id_number', 'mz', 'rtime', 'rtime_left_base', 'rtime_ri
 
 def read_feature_table(path):
     """Read an asari Feature_table.tsv; returns (DataFrame, sample columns). An RI column (GC) is not a sample."""
-    df = pd.read_csv(path, sep='\t')
+    df = drop_peak_height_columns(pd.read_csv(path, sep='\t'))
     start = list(df.columns).index('detection_counts') + 1
     samples = [c for c in df.columns[start:] if c != 'RI']
     return df, samples

@@ -39,6 +39,7 @@ from .samples import SimpleSample, prefetch_sparse_masstracks
 
 from .utils import bulk_process, fork_process_shared, FORK_SHARED, get_number_of_workers
 from .tools.ms2 import rt_cluster_msms
+from .tools.file_io import PEAK_HEIGHT_SUFFIX
 
 
 def nearest_peak_intensity(intensity, rtimes, rt, window=5):
@@ -105,16 +106,20 @@ def _extract_peak_areas_batch(batch):
     """
     Worker of CompositeMap.generate_feature_table: peak areas of all features in samples (by index) in
     FORK_SHARED, as in the serial path (extract_peak_area_sum_sparse for 'sum', else extract_features_per_sample).
+    Returns (peak areas, peak heights) per sample; peak heights are None unless parameter peak_height is set.
     """
     cmap, samples, method, features = (FORK_SHARED['cmap'], FORK_SHARED['samples'],
                                        FORK_SHARED['method'], FORK_SHARED['features'])
     results = []
     for ii in batch:
+        tracks = samples[ii].get_sparse_masstracks() if method == 'sum' or FORK_SHARED['peak_height'] else None
         if method == 'sum':
-            results.append(cmap.extract_peak_area_sum_sparse(samples[ii], None, features))
+            areas = cmap.extract_peak_area_sum_sparse(samples[ii], tracks, features)
         else:
             function = {'auc': cmap.get_peak_area_auc, 'gauss': cmap.get_peak_area_gaussian}[method]
-            results.append(cmap.extract_features_per_sample(samples[ii], function))
+            areas = cmap.extract_features_per_sample(samples[ii], function)
+        heights = cmap.extract_peak_height_sparse(samples[ii], tracks, features) if FORK_SHARED['peak_height'] else None
+        results.append((areas, heights))
     return results
 
 
@@ -1586,6 +1591,7 @@ class CompositeMap:
 
         The feature of largest composite peak_area is kept, with its m/z, RT and peak shape metrics;
         sample intensities are summed (filling in missing values), peak_area is summed.
+        Peak heights, if present, are the larger value per sample, as the features have no signal in the same sample.
         Merged groups stay complementary, so more than two features can be merged.
 
         Updates
@@ -1624,13 +1630,18 @@ class CompositeMap:
                     merged_into[jj] = ii
         if not removed:
             return 0
+        height_columns = [c + PEAK_HEIGHT_SUFFIX for c in samples if c + PEAK_HEIGHT_SUFFIX in T.columns]
+        heights = T[height_columns].values.astype(float)
         for jj, ii in merged_into.items():
             values[ii] += values[jj]
             area[ii] += area[jj]
+            heights[ii] = np.maximum(heights[ii], heights[jj])
         keep = np.array([ii not in removed for ii in range(len(T))])
         T = T.copy()
         T[samples] = values
         T['peak_area'] = area
+        if height_columns:
+            T[height_columns] = heights
         self.FeatureTable = T[keep].reset_index(drop=True)
         kept_ids = set(self.FeatureTable['id_number'])
         new_area = dict(zip(self.FeatureTable['id_number'], self.FeatureTable['peak_area']))
@@ -1757,6 +1768,8 @@ class CompositeMap:
     def generate_feature_table(self):
         """
         Initiate and populate self.FeatureTable, each sample per column in dataframe.
+        With parameter peak_height, one more column per sample, sample name + PEAK_HEIGHT_SUFFIX, follows
+        all sample columns (see extract_peak_height_sparse). Peak areas are the same with or without it.
         """
         peak_area_methods = {
             'auc': self.get_peak_area_auc,
@@ -1769,22 +1782,36 @@ class CompositeMap:
         samples = [SM for SM in self.experiment.all_samples
                    if not self.experiment.parameters['drop_unaligned_samples'] or SM.is_rt_aligned]
         method = self.experiment.parameters['peak_area']
-        features = self.get_feature_index_arrays() if method == 'sum' else None
+        peak_height = bool(self.experiment.parameters.get('peak_height'))
+        features = self.get_feature_index_arrays() if method == 'sum' or peak_height else None
+        heights = {}
         multicores = self.experiment.parameters.get('multicores')
         if len(samples) > 1 and get_number_of_workers(multicores) > 1:
             # samples in parallel (forked workers load their samples), columns in sample order
-            areas = fork_process_shared(_extract_peak_areas_batch,
-                                        {'cmap': self, 'samples': samples, 'method': method, 'features': features},
-                                        len(samples), multicores)
-            for SM, values in zip(samples, areas):
-                FeatureTable[SM.name] = values
+            results = fork_process_shared(_extract_peak_areas_batch,
+                                          {'cmap': self, 'samples': samples, 'method': method, 'features': features,
+                                           'peak_height': peak_height},
+                                          len(samples), multicores)
+            for SM, (areas, sample_heights) in zip(samples, results):
+                FeatureTable[SM.name] = areas
+                heights[SM.name] = sample_heights
         elif method == 'sum':
             # from sparse mass tracks, next sample loaded in a background thread
             for SM, tracks in prefetch_sparse_masstracks(samples):
                 FeatureTable[SM.name] = self.extract_peak_area_sum_sparse(SM, tracks, features)
+                if peak_height:
+                    heights[SM.name] = self.extract_peak_height_sparse(SM, tracks, features)
         else:
             for SM in samples:
                 FeatureTable[SM.name] = self.extract_features_per_sample(SM, peak_area_function)
+                if peak_height:
+                    heights[SM.name] = self.extract_peak_height_sparse(SM, None, features)
+        if peak_height:
+            height_columns = {name + PEAK_HEIGHT_SUFFIX: values for name, values in heights.items()}
+            clash = set(height_columns) & set(FeatureTable.columns)
+            if clash:
+                raise ValueError(f"Sample names conflict with peak height columns: {sorted(clash)}")
+            FeatureTable = pd.concat([FeatureTable, pd.DataFrame(height_columns, index=FeatureTable.index)], axis=1)
         # print("\nFeature Table: ", FeatureTable.shape)
         self.FeatureTable = FeatureTable
 
@@ -1823,11 +1850,59 @@ class CompositeMap:
         -------
         np.array of peak area values (float64), co-indexed with self.FeatureList.
         """
-        n_features = len(self.FeatureList)
-        if not n_features:
-            return np.zeros(0)
+        areas = np.zeros(len(self.FeatureList))
+        if not len(areas):
+            return areas
         if tracks is None:
             tracks = sample.get_sparse_masstracks()
+        feature_ids, pos, seg_starts, _ = self._get_sparse_peak_segments(sample, tracks, features)
+        if feature_ids.size:
+            sums = np.add.reduceat(tracks.values[pos].astype(np.float64), seg_starts)
+            areas += np.bincount(feature_ids, weights=sums, minlength=len(areas))
+        return areas
+
+    def extract_peak_height_sparse(self, sample, tracks=None, features=None):
+        """
+        Peak heights for all features in a sample: intensity at the apex scan, i.e. the scan of highest intensity
+        in this sample within the feature's RT range (left_base to right_base, mapped to the sample's scans),
+        on the sample's mass track. The range is the same as for peak area. The apex is found per sample, and can
+        differ from the feature's apex on the composite mass track. No smoothing or baseline subtraction.
+        0 if the sample has no mass track for the feature, or no signal in the range (no gap filling).
+        If weak satellite tracks are merged to the MassGrid row, intensities are summed per scan before
+        finding the apex, as in get_sample_track.
+
+        Parameters are the same as in extract_peak_area_sum_sparse.
+
+        Returns
+        -------
+        np.array of peak height values (float64), co-indexed with self.FeatureList.
+        """
+        heights = np.zeros(len(self.FeatureList))
+        if not len(heights):
+            return heights
+        if tracks is None:
+            tracks = sample.get_sparse_masstracks()
+        feature_ids, pos, seg_starts, lens = self._get_sparse_peak_segments(sample, tracks, features)
+        if feature_ids.size:
+            values = tracks.values[pos]
+            np.maximum.at(heights, feature_ids, np.maximum.reduceat(values, seg_starts))
+            # features on more than one track in this sample (satellites)
+            for ii in np.flatnonzero(np.bincount(feature_ids) > 1):
+                segments = [slice(seg_starts[jj], seg_starts[jj] + lens[jj]) for jj in np.flatnonzero(feature_ids == ii)]
+                _, scans = np.unique(np.concatenate([tracks.index[pos[s]] for s in segments]), return_inverse=True)
+                heights[ii] = np.bincount(scans, weights=np.concatenate([values[s] for s in segments])).max()
+        return heights
+
+    def _get_sparse_peak_segments(self, sample, tracks, features=None):
+        """
+        Data points of a sample within the RT range of each feature in self.FeatureList, on sparse mass tracks.
+
+        Returns
+        -------
+        feature_ids, pos, seg_starts, lens : np.arrays. Segment jj belongs to feature feature_ids[jj], and has data points
+        pos[seg_starts[jj]: seg_starts[jj] + lens[jj]], positions in tracks.index and tracks.values.
+        Segments without data points are left out. A feature has more than one segment if there are satellite tracks.
+        """
         if features is None:
             features = self.get_feature_index_arrays()
         # sample track per feature, NaN if the sample has no track on the MassGrid row
@@ -1864,14 +1939,10 @@ class CompositeMap:
         p1[order] = np.searchsorted(keys, q1[order], side='left')
         lens = p1 - p0
         has = np.flatnonzero(lens > 0)
-        areas = np.zeros(n_features)
-        if has.size:
-            lens = lens[has]
-            seg_starts = np.cumsum(lens) - lens
-            pos = np.arange(int(lens.sum())) + np.repeat(p0[has] - seg_starts, lens)
-            sums = np.add.reduceat(tracks.values[pos].astype(np.float64), seg_starts)
-            areas += np.bincount(feature_ids[has], weights=sums, minlength=n_features)
-        return areas
+        lens = lens[has]
+        seg_starts = np.cumsum(lens) - lens
+        pos = np.arange(int(lens.sum())) + np.repeat(p0[has] - seg_starts, lens)
+        return feature_ids[has], pos, seg_starts, lens
 
 
     def extract_features_per_sample(self, sample, peak_area_function):

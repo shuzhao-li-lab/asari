@@ -347,6 +347,8 @@ def update_params_from_CLI(parameters, args, debug_print=False):
         debug_print(to_print=f"Setting peak_area to {parameters['peak_area']}")
     else:
         debug_print(to_print=f"Using default peak_area: {parameters['peak_area']}")
+    if args.peak_height:
+        parameters['peak_height'] = booleandict[args.peak_height]
 
     if args.diagnosis:
         parameters['diagnosis'] = booleandict[args.diagnosis]
@@ -611,6 +613,9 @@ def build_parser():
             help='signal below this value is removed before peak picking')
     parser.add_argument('--peak_area', type=str,
             help='peak area calculation, sum, auc or gauss for area under the curve')
+    parser.add_argument('--peak_height',
+            help='T to also report peak height per sample (intensity at apex scan within the feature RT range), '
+                 'in extra columns <sample>_peak_height after the sample columns (default False)')
     # diagnosis
     parser.add_argument('--diagnosis',
                 help='keep diagnosis and viz data after processing data')

@@ -13,6 +13,7 @@ from functools import partial
 from .constructors import CompositeMap, _cluster_track_ms2_worker
 from .utils import NpEncoder, bulk_process, write_readme
 from .tools.ms2 import json_ms2_to_msp, group_ms2_by_precursor
+from .tools.file_io import PEAK_HEIGHT_SUFFIX
 from .default_parameters import ionization_mode
 
 if not sys.warnoptions:
@@ -394,6 +395,7 @@ class ext_Experiment:
         Outputs
         -------
         Full feature table under `outdir`. Features detected in 0 samples (detection_counts) are excluded.
+        With parameter peak_height, peak heights are in extra columns after all sample columns, one per sample.
         """
         if self.parameters['drop_unaligned_samples']:
             good_samples = [sample.name for sample in self.all_samples if sample.is_rt_aligned]
@@ -409,13 +411,17 @@ class ext_Experiment:
 
         use_cols = [ 'id_number', 'mz', 'rtime', 'rtime_left_base', 'rtime_right_base', 'parent_masstrack_id',
                     'peak_area', 'cSelectivity', 'goodness_fitting', 'snr', 'detection_counts' ] + good_samples
+        height_columns = [x + PEAK_HEIGHT_SUFFIX for x in good_samples if x + PEAK_HEIGHT_SUFFIX in self.CMAP.FeatureTable.columns]
+        if self.parameters.get('peak_height') and not height_columns:
+            print("Option peak_height has no effect here: sample intensities are already peak heights in DIMS and with precursor_features.")
         # features detected in no sample (e.g. composite peak without sample peak above 1) are excluded
         detected = self.CMAP.FeatureTable['detection_counts'] > 0
         if (~detected).sum():
             print("Excluded %d features detected in 0 samples." %(~detected).sum())
-        _FeatureTable = self.CMAP.FeatureTable.loc[detected, use_cols].copy()
+        _FeatureTable = self.CMAP.FeatureTable.loc[detected, use_cols + height_columns].copy()
         # sample intensities as integers, to save disk space in .tsv
-        _FeatureTable[good_samples] = _FeatureTable[good_samples].fillna(0).round().astype(np.int64)
+        int_columns = good_samples + height_columns
+        _FeatureTable[int_columns] = _FeatureTable[int_columns].fillna(0).round().astype(np.int64)
         _FeatureTable['mz'] = _FeatureTable['mz'].round(4)
         _FeatureTable['rtime'] = _FeatureTable['rtime'].round(2)
         _FeatureTable['rtime_left_base'] = _FeatureTable['rtime_left_base'].round(2)

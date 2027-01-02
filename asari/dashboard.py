@@ -14,6 +14,8 @@ import hvplot.pandas
 import panel as pn
 import holoviews as hv
 
+from .tools.file_io import get_peak_height_columns
+
 hv.extension('bokeh')
 pn.extension(sizing_mode="stretch_width")
 
@@ -37,7 +39,8 @@ def read_feature_table(infile, load_sample_limit=20):
     Sample columns are truncated to the first load_sample_limit.
     """
     header = pd.read_csv(infile, sep='\t', nrows=0).columns
-    usecols = list(header[: get_data_start_col(header) + load_sample_limit])
+    heights = set(get_peak_height_columns(header))
+    usecols = [c for c in header if c not in heights][: get_data_start_col(header) + load_sample_limit]
     return pd.read_csv(infile, sep='\t', usecols=usecols, index_col=0, header=0)
 
 

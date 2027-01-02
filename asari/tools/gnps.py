@@ -5,10 +5,12 @@ convert_asari_featuretable_gnps is based on Joshua Mitchell notebook.
 
 import pandas as pd
 
+from .file_io import drop_peak_height_columns
+
 def convert_asari_featuretable_gnps(infile, outfile):
     """Convert Asari feature file to GNPS2 compatible format.
     """
-    new_df = pd.read_csv(infile, sep='\t')
+    new_df = drop_peak_height_columns(pd.read_csv(infile, sep='\t'))
     for_GNPS = pd.DataFrame()
     for_GNPS["row ID"]  = list(range(1, new_df.shape[0] + 1))
     for_GNPS["row m/z"] = new_df['mz']

@@ -33,6 +33,7 @@ from scipy import sparse
 
 from mass2chem.search import build_centurion_tree
 from .tools.cosine import cosine_similarity
+from .tools.file_io import drop_peak_height_columns
 from .tools.ms2 import entropy_similarity, batch_entropy_similarity
 from .tools.msp_parser import MSP_dict, parse_msp_to_listdict, msp_standarize, parse_ri_value
 from .utils import FORK_SHARED, fork_process_shared
@@ -510,7 +511,7 @@ def read_feature_table_has_RI(infile, data_start_col=12):
     and feature_dataframe (sample intensities, indexed by feature ID).
     Missing RI values are set to None.
     """
-    df = pd.read_csv(infile, sep='\t', index_col=0)
+    df = drop_peak_height_columns(pd.read_csv(infile, sep='\t', index_col=0))
     ri_col = check_RI_presence(infile)
     if ri_col is None:
         raise ValueError(f"No retention index column found in {infile}.")
@@ -551,7 +552,7 @@ def read_feature_table_and_kovats(infile, KovatsIndex_file=None, data_start_col=
     Returns list_features (sorted by peak_area, descending; with 'RI' if KovatsIndex_file),
     feature_dataframe (sample intensities, indexed by feature ID) and ri_model (or None).
     """
-    df = pd.read_csv(infile, sep='\t', index_col=0)
+    df = drop_peak_height_columns(pd.read_csv(infile, sep='\t', index_col=0))
     ri_model = read_fit_KovatsIndex_rtime(KovatsIndex_file) if KovatsIndex_file else None
     meta = df.iloc[:, :data_start_col - 1]
     list_features = []

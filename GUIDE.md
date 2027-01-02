@@ -65,6 +65,8 @@ If matplotlib is available, a scan sequence plot (`tools.plot_scan_seq.plot_msn`
 
 `asari process -i mydir/projectx_dir` processes all mzML files under the directory with the default LC workflow; only MS1 data are used.
 Intensity of features in each sample is peak area, by `--peak_area sum` (default, simple sum), `auc` (area under curve) or `gauss` (Gaussian fit).
+
+With `--peak_height T` (default off), peak height is reported in addition to peak area, as one extra column per sample, `<sample>_peak_height`, after all sample columns. It is the intensity at the apex scan, i.e. the highest scan of that sample within the RT range of the feature (the range used for peak area, mapped to the sample) on its mass track, without smoothing or gap filling; 0 if there is no signal. Peak areas and other columns are not changed. Asari's downstream steps (annotate, deconvolute, join, viz) use the peak area columns; joined tables, including `--process_by_groups`, do not have peak heights. Not applicable to DIMS and `--precursor_features`, where sample intensities are already heights.
 See [Algorithms](#algorithms) for the steps.
 
 ### Pre-annotation (deconvolute)
@@ -398,7 +400,7 @@ Selectivity is tracked for
 
    a. Read all MS1 spectra of a data file in one pass, keeping data points above min_intensity in three flat NumPy arrays: m/z, scan number (int32) and intensity (float32). The total ion chromatogram (TIC) per scan and MS/MS spectra are recorded in the same pass. All later steps are vectorized on these arrays (since 2.1.0; 2.5-3.5x faster than the earlier dictionary of int(mz * 1000), with identical mass tracks).
 
-   b. Sort the data points by m/z and cut them into bins of about 0.001 m/z. Bins adjacent by 0.001 or within tolerance ppm are merged, and a bin is kept only if it has min_timepoints consecutive scans and reaches min_peak_height. See `chromatograms.get_thousandth_bins_array`.
+   b. Sort the data points by m/z and cut them into bins of about 0.001 m/z. Bins adjacent by 0.001 or within tolerance ppm are merged, and a bin is kept only if it has half of min_timepoints (3 by default) in nearly consecutive scans and reaches min_peak_height. Half is used because the points of a narrow peak can be split over 0.001 bins; the full requirement on peak width applies later, in peak detection on composite mass tracks. See `chromatograms.get_thousandth_bins_array`.
 
    c. Build mass tracks per data bin. If the m/z range in a data bin is within 2 x tolerance ppm, the bin leads to a single mass track.
 

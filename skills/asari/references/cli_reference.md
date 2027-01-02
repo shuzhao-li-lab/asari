@@ -30,6 +30,7 @@ Priority: command line > `-p params.yaml` > built-in defaults (`asari/default_pa
 | `--cal_min_peak_height` | 10 × min_peak_height | landmark peaks for RT calibration |
 | `--autoheight` | F | estimate min_peak_height from the data |
 | `--peak_area` | sum | `sum`, `auc`, `gauss` |
+| `--peak_height` | F | T adds peak height per sample, columns `<sample>_peak_height` after the sample columns |
 | `--wlen` | 25 | scans, window for prominence |
 | `--reference` | auto | mzML file to use as alignment reference |
 | `--rt_standards` | | table of RT standards (compound, mz, rtime or rtime_min) |
